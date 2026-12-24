@@ -21,6 +21,17 @@ namespace planet
     return (ImGui::IsItemActive() && !ImGui::IsItemActivated()) || ImGui::IsItemDeactivated();
   }
 
+  // Around changes made with the last item, so that hosts record a drag as one
+  // gesture.
+  inline void begin_edit(model &m, int i)
+  {
+    if(ImGui::IsItemActivated()) m.begin(i);
+  }
+  inline void end_edit(model &m, int i)
+  {
+    if(ImGui::IsItemDeactivated()) m.end(i);
+  }
+
   // A rotary knob. Drag up or down (Shift: fine), double-click for the default.
   // With `wraps`, dragging past one end continues from the other. `text` is
   // shown under the label. Colours: ImGui's Text and FrameBg.
@@ -92,15 +103,22 @@ namespace planet
     float v = m.synth.get(i);
     if(p.shape == scale::steps)
     {
-      if(step_switch(p.name, v, p.steps, int(p.high) + 1, knob_radius)) m.synth.set(i, v);
+      if(step_switch(p.name, v, p.steps, int(p.high) + 1, knob_radius))
+      {
+        m.begin(i);
+        m.change(i, v);
+        m.end(i);
+      }
       return;
     }
     char text[32];
     value_text(p, v, text, sizeof text);
     float x = float(knob_position(p, v));
     float const initial = float(knob_position(p, p.initial));
-    if(knob(p.name, x, 0, 1, initial, knob_radius, text, p.shape == scale::wrap))
-      m.synth.set(i, x == initial ? p.initial : float(knob_value(p, x)));
+    bool const turned = knob(p.name, x, 0, 1, initial, knob_radius, text, p.shape == scale::wrap);
+    begin_edit(m, i);
+    if(turned) m.change(i, x == initial ? p.initial : float(knob_value(p, x)));
+    end_edit(m, i);
   }
 
   // Drag the land: down flies forward, right flies left.
@@ -108,14 +126,17 @@ namespace planet
   {
     ImGui::InvisibleButton("terrain", size);
     ImVec2 const by = ImGui::GetIO().MouseDelta;
-    if(!dragged() || (by.x == 0 && by.y == 0)) return;
-    strip const s = strip_of(m.synth);
-    // The land follows the pointer sideways at the nearest row, and from the
-    // front row to the rear one over their distance on the screen.
-    double lat, lon;
-    locate(s, 0.5 - 1.1 * by.x / size.x, 0.5 + by.y / (size.y * (ridge_base(0) - ridge_base(1))), lat, lon);
-    m.synth.set(latitude, float(lat));
-    m.synth.set(longitude, float(lon));
+    for(int i : { latitude, longitude }) begin_edit(m, i);
+    if(dragged() && (by.x != 0 || by.y != 0))
+    {
+      // The land follows the pointer sideways at the nearest row, and from the
+      // front row to the rear one over their distance on the screen.
+      double lat, lon;
+      locate(strip_of(m.synth), 0.5 - 1.1 * by.x / size.x, 0.5 + by.y / (size.y * (ridge_base(0) - ridge_base(1))), lat, lon);
+      m.change(latitude, float(lat));
+      m.change(longitude, float(lon));
+    }
+    for(int i : { latitude, longitude }) end_edit(m, i);
   }
 
   // The whole map with the flight area and the scanned strip. Click or drag to
@@ -133,12 +154,14 @@ namespace planet
     ImGui::SetCursorScreenPos(at);
     ImGui::InvisibleButton("overview", size);
     float const scale = float(size.x * m.world.per_degree / m.world.cols); // pixels per degree
+    for(int i : { latitude, longitude }) begin_edit(m, i);
     if(ImGui::IsItemActive() || ImGui::IsItemDeactivated())
     {
       ImVec2 const to = ImGui::GetIO().MousePos;
-      m.synth.set(latitude, float(m.world.north - (to.y - at.y) / scale));
-      m.synth.set(longitude, float(m.world.west + (to.x - at.x) / scale));
+      m.change(latitude, float(m.world.north - (to.y - at.y) / scale));
+      m.change(longitude, float(m.world.west + (to.x - at.x) / scale));
     }
+    for(int i : { latitude, longitude }) end_edit(m, i);
     ImDrawList &d = *ImGui::GetWindowDrawList();
     auto place = [&](double lat, double lon) {
       return ImVec2(at.x + float(lon - m.world.west) * scale, at.y + float(m.world.north - lat) * scale);

@@ -1,5 +1,5 @@
 // Window test for the plugin, as a host would use it: embeds two instances in
-// X11 windows, drags in one of them, copies its state to the other, resizes, hides, closes and reopens.
+// X11 windows, drags in one of them, copies its state to the other, resizes, hides, closes and reopens. Plays both, with automation, all the time.
 //   clap-gui-host plugin.clap
 #include "host/drag.hpp"
 
@@ -11,6 +11,7 @@
 #include <unistd.h>
 
 #include <algorithm>
+#include <cmath>
 #include <cstdio>
 #include <cstring>
 #include <map>
@@ -37,7 +38,13 @@ namespace
     clap_plugin_timer_support_t const *ticks{};
     clap_plugin_state_t const *state{};
     std::set<clap_id> timers;
-    int dirty{ 0 };
+    clap_plugin_params_t const *params{};
+    std::vector<clap_event_param_value_t> automation; // for the next block
+    // From the plugin: 'b'egin, 'v'alue or 'e'nd, and the parameter.
+    struct sent { char what; clap_id id; double x; };
+    std::vector<sent> edits;
+    int flushes{ 0 };
+    std::vector<float> sound;
     Window parent{};
   };
   clap_id next_timer = 1;
@@ -49,8 +56,79 @@ namespace
   }
   bool timer_remove(clap_host_t const *h, clap_id id) { return of(h).timers.erase(id) == 1; }
   clap_host_timer_support_t const timer_support = { timer_add, timer_remove };
-  void mark_dirty(clap_host_t const *h) { ++of(h).dirty; }
-  clap_host_state_t const host_state = { mark_dirty };
+  void rescan(clap_host_t const *, clap_param_rescan_flags) {}
+  void clear(clap_host_t const *, clap_id, clap_param_clear_flags) {}
+  void request_flush(clap_host_t const *h) { ++of(h).flushes; }
+  clap_host_params_t const host_params = { rescan, clear, request_flush };
+
+  // One block of 800 samples.
+  void play(instance &i)
+  {
+    std::vector<float> l(800), r(800);
+    float *channels[2] = { l.data(), r.data() };
+    clap_audio_buffer_t buffer{};
+    buffer.data32 = channels;
+    buffer.channel_count = 2;
+    clap_input_events_t const in = {
+      &i, [](clap_input_events_t const *e) { return uint32_t(static_cast<instance *>(e->ctx)->automation.size()); },
+      [](clap_input_events_t const *e, uint32_t k) -> clap_event_header_t const * {
+        return &static_cast<instance *>(e->ctx)->automation[k].header;
+      }
+    };
+    clap_output_events_t const out = { &i, [](clap_output_events_t const *e, clap_event_header_t const *h) {
+                                        auto &to = static_cast<instance *>(e->ctx)->edits;
+                                        if(h->type == CLAP_EVENT_PARAM_VALUE)
+                                        {
+                                          auto const *v = reinterpret_cast<clap_event_param_value_t const *>(h);
+                                          to.push_back({ 'v', v->param_id, v->value });
+                                        }
+                                        else
+                                          to.push_back({ h->type == CLAP_EVENT_PARAM_GESTURE_BEGIN ? 'b' : 'e',
+                                                         reinterpret_cast<clap_event_param_gesture_t const *>(h)->param_id, 0 });
+                                        return true;
+                                      } };
+    clap_process_t p{};
+    p.frames_count = 800;
+    p.audio_outputs = &buffer;
+    p.audio_outputs_count = 1;
+    p.in_events = &in;
+    p.out_events = &out;
+    i.plugin->process(i.plugin, &p);
+    i.automation.clear();
+    i.sound.insert(i.sound.end(), l.begin(), l.end());
+  }
+  void note(instance &i, int key)
+  {
+    clap_event_note_t const n{ { sizeof n, 0, CLAP_CORE_EVENT_SPACE_ID, CLAP_EVENT_NOTE_ON, 0 }, -1, 0, 0, int16_t(key), 0.8 };
+    clap_input_events_t const in = { const_cast<clap_event_note_t *>(&n), [](clap_input_events_t const *) { return 1u; },
+                                     [](clap_input_events_t const *e, uint32_t) { return static_cast<clap_event_header_t const *>(e->ctx); } };
+    clap_output_events_t const out = { nullptr, [](clap_output_events_t const *, clap_event_header_t const *) { return true; } };
+    i.params->flush(i.plugin, &in, &out);
+  }
+  void automate(instance &i, clap_id id, double x)
+  {
+    i.automation.push_back({ { sizeof(clap_event_param_value_t), 0, CLAP_CORE_EVENT_SPACE_ID, CLAP_EVENT_PARAM_VALUE, 0 },
+                             id, nullptr, -1, -1, -1, -1, x });
+  }
+  double value(instance const &i, clap_id id)
+  {
+    double x = NAN;
+    i.params->get_value(i.plugin, id, &x);
+    return x;
+  }
+  // One whole gesture for this parameter, ending at its current value.
+  bool gesture(instance const &i, clap_id id)
+  {
+    std::string order;
+    double last = NAN;
+    for(auto const &e : i.edits)
+      if(e.id == id)
+      {
+        order += e.what;
+        if(e.what == 'v') last = e.x;
+      }
+    return order.size() > 2 && order == "b" + std::string(order.size() - 2, 'v') + "e" && last == value(i, id);
+  }
 
   // Streams that move at most 5 bytes at a time, as hosts may.
   bool save(instance const &i, std::string &to)
@@ -76,7 +154,7 @@ namespace
 
   void const *extension(clap_host_t const *, char const *id)
   {
-    if(!std::strcmp(id, CLAP_EXT_STATE)) return &host_state;
+    if(!std::strcmp(id, CLAP_EXT_PARAMS)) return &host_params;
     return std::strcmp(id, CLAP_EXT_TIMER_SUPPORT) ? nullptr : &timer_support;
   }
   void nothing(clap_host_t const *) {}
@@ -86,6 +164,7 @@ namespace
   {
     for(int t = 0; t < ms; t += 16)
     {
+      for(auto *i : all) play(*i);
       for(auto *i : all)
         for(clap_id const id : std::set<clap_id>(i->timers)) i->ticks->on_timer(i->plugin, id);
       while(XPending(display))
@@ -105,6 +184,8 @@ namespace
     i.gui = static_cast<clap_plugin_gui_t const *>(i.plugin->get_extension(i.plugin, CLAP_EXT_GUI));
     i.ticks = static_cast<clap_plugin_timer_support_t const *>(i.plugin->get_extension(i.plugin, CLAP_EXT_TIMER_SUPPORT));
     i.state = static_cast<clap_plugin_state_t const *>(i.plugin->get_extension(i.plugin, CLAP_EXT_STATE));
+    i.params = static_cast<clap_plugin_params_t const *>(i.plugin->get_extension(i.plugin, CLAP_EXT_PARAMS));
+    check(i.plugin->activate(i.plugin, 48000, 1, 800) && i.plugin->start_processing(i.plugin), "activate");
   }
   bool open(instance &i)
   {
@@ -198,7 +279,9 @@ int main(int argc, char **argv)
     check(!b0.empty() && knob(b) == b0, "the other instance does not");
 
     // Cloning.
-    check(a.dirty > 0 && b.dirty == 0, "only the changed instance reports unsaved changes");
+    check(gesture(a, 6) && a.edits.size() == std::size_t(std::count_if(a.edits.begin(), a.edits.end(), [](auto &e) { return e.id == 6; })),
+          "the drag reaches the host as one Morph gesture");
+    check(a.flushes > 0 && b.edits.empty(), "only the changed instance reports edits");
     std::string saved, again;
     check(save(a, saved), "save");
     check(!load(b, saved.substr(0, saved.size() - 1)) && !load(b, "") && !load(b, "x" + saved), "damaged state is refused");
@@ -215,6 +298,24 @@ int main(int argc, char **argv)
     check(load(b, saved) && save(b, again) && saved == again, "state survives load and save");
     run({ &a, &b }, 100);
     check(knob(b) == knob(a), "the clone shows the same knob");
+
+    // Flying by mouse: over the terrain, then the overview.
+    a.edits.clear();
+    planet::test::drag(child(a), 400, 200, 460, 260);
+    run({ &a, &b }, 100);
+    check(gesture(a, 1) && gesture(a, 2), "dragging the terrain sends latitude and longitude gestures");
+    a.edits.clear();
+    planet::test::drag(child(a), 100, 500, 150, 520);
+    run({ &a, &b }, 100);
+    check(gesture(a, 1) && gesture(a, 2), "so does the overview");
+
+    // Automation from the host.
+    auto const here = pixels(b);
+    b.edits.clear();
+    automate(b, 2, 310);
+    run({ &a, &b }, 100);
+    check(value(b, 2) == 310 && pixels(b) != here, "host automation updates the window");
+    check(b.edits.empty(), "and is not sent back");
 
     check(a.gui->set_size(a.plugin, 800, 480), "resize");
     XResizeWindow(display, a.parent, 800, 480);
@@ -236,6 +337,29 @@ int main(int argc, char **argv)
       check(drawn(pixels(a)), "draws after reopening");
     }
     close(b);
+
+    // Closed window: sound and flight go on. A held note at a fixed place
+    // repeats itself; flying must change it.
+    auto loudest = [](std::vector<float> const &x) {
+      float m = 0;
+      for(float v : x) m = std::max(m, std::fabs(v));
+      return m;
+    };
+    note(b, 57);
+    run({ &a, &b }, 200);
+    b.sound.clear();
+    run({ &a, &b }, 100);
+    auto const still = b.sound;
+    for(int k = 0; k < 20; ++k)
+    {
+      automate(b, 2, 310 - k * 0.5);
+      run({ &a, &b }, 16);
+    }
+    run({ &a, &b }, 100);
+    b.sound.clear();
+    run({ &a, &b }, 100);
+    check(loudest(still) > 0.005f && loudest(b.sound) > 0.005f, "sounds with the window closed");
+    check(value(b, 2) == 300.5 && std::fabs(loudest(b.sound) - loudest(still)) > 1e-4f, "and flies on");
     b.plugin->destroy(b.plugin);
     run({ &a }, 100);
     check(drawn(pixels(a)), "survives the other instance");

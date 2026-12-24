@@ -19,6 +19,32 @@ namespace
 {
   std::atomic<planet::draw_fn> const ui_code{ &planet::draw_ui };
 
+  // Edits on their way from the window (main thread) to the host, which takes
+  // them in process() or flush().
+  class edit_queue
+  {
+  public:
+    void push(planet::edit e)
+    {
+      unsigned const w = written.load(std::memory_order_relaxed), used = w - taken.load(std::memory_order_acquire);
+      // Values may be skipped if the host never asks; begin and end have a reserve.
+      if(used >= (e.what == planet::edit::value ? size - 64 : size)) return;
+      ring[w % size] = e;
+      written.store(w + 1, std::memory_order_release);
+    }
+    planet::edit const *front() const
+    {
+      unsigned const t = taken.load(std::memory_order_relaxed);
+      return t == written.load(std::memory_order_acquire) ? nullptr : &ring[t % size];
+    }
+    void pop() { taken.fetch_add(1, std::memory_order_release); }
+
+  private:
+    static constexpr unsigned size = 1024;
+    planet::edit ring[size]{};
+    std::atomic<unsigned> written{ 0 }, taken{ 0 };
+  };
+
   struct plugin
   {
     clap_plugin_t clap{};
@@ -32,9 +58,42 @@ namespace
     uint32_t width{ 960 }, height{ 600 };
     clap_host_timer_support_t const *timers{};
     clap_id timer{ CLAP_INVALID_ID };
-    clap_host_state_t const *host_state{};
     clap_host_params_t const *host_params{};
-    std::array<float, planet::param_count> known{}; // as last seen by the host
+    edit_queue edits;
+
+    plugin()
+    {
+      shown.user = this;
+      shown.report = [](void *user, planet::edit e) {
+        auto &p = *static_cast<plugin *>(user);
+        p.edits.push(e);
+        if(p.host_params) p.host_params->request_flush(p.host);
+      };
+    }
+
+    void send_edits(clap_output_events_t const *out)
+    {
+      if(!out) return;
+      while(planet::edit const *e = edits.front())
+      {
+        clap_id const id = planet::param_table[e->param].id;
+        bool sent;
+        if(e->what == planet::edit::value)
+        {
+          clap_event_param_value_t const v{ { sizeof v, 0, CLAP_CORE_EVENT_SPACE_ID, CLAP_EVENT_PARAM_VALUE, 0 },
+                                            id, nullptr, -1, -1, -1, -1, to_host(e->param, e->x) };
+          sent = out->try_push(out, &v.header);
+        }
+        else
+        {
+          uint16_t const type = e->what == planet::edit::begin ? CLAP_EVENT_PARAM_GESTURE_BEGIN : CLAP_EVENT_PARAM_GESTURE_END;
+          clap_event_param_gesture_t const g{ { sizeof g, 0, CLAP_CORE_EVENT_SPACE_ID, type, 0 }, id };
+          sent = out->try_push(out, &g.header);
+        }
+        if(!sent) return; // try again next time
+        edits.pop();
+      }
+    }
 
     // Hosts know parameters by their permanent IDs. -1 if there is none.
     static int index_of(clap_id id)
@@ -66,6 +125,7 @@ namespace
       if(timer != CLAP_INVALID_ID) timers->unregister_timer(host, timer);
       timer = CLAP_INVALID_ID;
       window.close();
+      shown.end_all();
     }
 
     void note_off(int key)
@@ -116,6 +176,7 @@ namespace
     clap_process_status process(clap_process_t const *p)
     {
       if(p->audio_outputs_count < 1 || !p->audio_outputs[0].data32) return CLAP_PROCESS_ERROR;
+      send_edits(p->out_events);
       auto const &out = p->audio_outputs[0];
       uint32_t const n = p->frames_count, count = p->in_events ? p->in_events->size(p->in_events) : 0;
       uint32_t at = 0;
@@ -279,8 +340,9 @@ namespace
     *out = plugin::to_host(i, planet::allowed(i, float(v)));
     return true;
   }
-  void v_flush(clap_plugin_t const *c, clap_input_events_t const *in, clap_output_events_t const *)
+  void v_flush(clap_plugin_t const *c, clap_input_events_t const *in, clap_output_events_t const *out)
   {
+    self(c).send_edits(out);
     for(uint32_t i = 0, n = in ? in->size(in) : 0; i < n; ++i) self(c).event(in->get(in, i));
   }
   clap_plugin_params_t const params = { v_count, v_info, v_value, v_to_text, v_from_text, v_flush };
@@ -356,7 +418,6 @@ namespace
       state_entry const e{ planet::param_table[k].id, v[std::size_t(k)] };
       if(!write_all(s, &e, sizeof e)) return false;
     }
-    p.known = v;
     return true;
   }
   // Changes nothing unless all of the state is readable. Skips unknown IDs and
@@ -379,7 +440,6 @@ namespace
         if(planet::param_table[k].id == e.id) v[std::size_t(k)] = planet::allowed(k, e.value);
     }
     for(int i = 0; i < planet::param_count; ++i) p.synth.set(i, v[std::size_t(i)]);
-    p.known = v;
     if(p.host_params) p.host_params->rescan(p.host, CLAP_PARAM_RESCAN_VALUES);
     return true;
   }
@@ -390,12 +450,6 @@ namespace
     auto &p = self(c);
     if(id != p.timer) return;
     p.window.update(0);
-    // Tell the host that the project has unsaved changes.
-    if(auto const v = values(p); v != p.known)
-    {
-      p.known = v;
-      if(p.host_state) p.host_state->mark_dirty(p.host);
-    }
   }
   clap_plugin_timer_support_t const timer_support = { t_tick };
 
@@ -404,9 +458,7 @@ namespace
   {
     auto &p = self(c);
     p.timers = static_cast<clap_host_timer_support_t const *>(p.host->get_extension(p.host, CLAP_EXT_TIMER_SUPPORT));
-    p.host_state = static_cast<clap_host_state_t const *>(p.host->get_extension(p.host, CLAP_EXT_STATE));
     p.host_params = static_cast<clap_host_params_t const *>(p.host->get_extension(p.host, CLAP_EXT_PARAMS));
-    p.known = values(p);
     return true;
   }
   void p_destroy(clap_plugin_t const *c)
