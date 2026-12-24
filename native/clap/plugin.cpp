@@ -60,10 +60,14 @@ namespace
     clap_id timer{ CLAP_INVALID_ID };
     clap_host_params_t const *host_params{};
     edit_queue edits;
+    clap_host_state_t const *host_state{};
+    unsigned seen_revision{};
+    void dirty() { if(host_state) host_state->mark_dirty(host); }
 
     plugin()
     {
       shown.user = this;
+      shown.dirty = [](void *user) { static_cast<plugin *>(user)->dirty(); };
       shown.report = [](void *user, planet::edit e) {
         auto &p = *static_cast<plugin *>(user);
         p.edits.push(e);
@@ -201,7 +205,7 @@ namespace
   char const *const features[] = { CLAP_PLUGIN_FEATURE_INSTRUMENT, CLAP_PLUGIN_FEATURE_SYNTHESIZER,
                                    CLAP_PLUGIN_FEATURE_STEREO, nullptr };
   clap_plugin_descriptor_t const descriptor = {
-    CLAP_VERSION_INIT, "fi.saltiolacode.planet-synth", "Planet Synth", "planet-synth", "", "", "", "0.1.0",
+    CLAP_VERSION_INIT, "fi.saltiolacode.planet-synth", "Planet Synth", "planet-synth", "", "", "", "0.2.0-dev",
     "Terrain as wavetable", features,
   };
 
@@ -410,13 +414,23 @@ namespace
   {
     auto &p = self(c);
     auto const v = values(p);
-    state_header const h{ { 'P', 'L', 'N', 'T' }, 2, planet::param_count };
-    state_source const from{ planet::mars_id, planet::scanner_version };
+    bool const earth = p.flying.earth_mode;
+    state_header const h{ { 'P', 'L', 'N', 'T' }, earth ? 3u : 2u, planet::param_count };
+    state_source const from{ earth ? 2u : planet::mars_id, planet::scanner_version };
     if(!write_all(s, &h, sizeof h) || !write_all(s, &from, sizeof from)) return false;
     for(int k = 0; k < planet::param_count; ++k)
     {
       state_entry const e{ planet::param_table[k].id, v[std::size_t(k)] };
       if(!write_all(s, &e, sizeof e)) return false;
+    }
+    if(earth)
+    {
+      auto d = p.flying.place();
+      auto patch = p.flying.tiles.current();
+      bool const use = patch && planet::earth_tiles::select(d, patch).data == patch->pixels.data();
+      int const xy[] = { use ? patch->x : -1, use ? patch->y : -1 };
+      if(!write_all(s, &d, sizeof d) || !write_all(s, xy, sizeof xy)) return false;
+      if(use && !write_all(s, patch->pixels.data(), patch->pixels.size()*2)) return false;
     }
     return true;
   }
@@ -427,10 +441,11 @@ namespace
   {
     auto &p = self(c);
     state_header h{};
-    if(!read_all(s, &h, sizeof h) || std::memcmp(h.magic, "PLNT", 4) || h.version < 1 || h.version > 2 || h.count > 1000) return false;
+    if(!read_all(s, &h, sizeof h) || std::memcmp(h.magic, "PLNT", 4) || h.version < 1 || h.version > 3 || h.count > 1000) return false;
     state_source from{ planet::mars_id, 1 };
     if(h.version >= 2 && !read_all(s, &from, sizeof from)) return false;
-    if(from.map != planet::mars_id) return false;
+    bool const earth = h.version == 3;
+    if(from.map != (earth ? 2u : planet::mars_id)) return false;
     auto v = values(p);
     for(uint32_t i = 0; i < h.count; ++i)
     {
@@ -439,6 +454,26 @@ namespace
       for(int k = 0; k < planet::param_count; ++k)
         if(planet::param_table[k].id == e.id) v[std::size_t(k)] = planet::allowed(k, e.value);
     }
+    if(earth)
+    {
+      planet::destination d;
+      int xy[2];
+      if(!read_all(s, &d, sizeof d) || !read_all(s, xy, sizeof xy) || !(std::abs(d.lat) <= 85) ||
+         !(std::abs(d.lon) <= 180) || d.zoom < 3 || d.zoom > 10) return false;
+      std::shared_ptr<planet::patch> patch;
+      if(xy[0] != -1 || xy[1] != -1)
+      {
+        for(int i : xy) if(i < 0 || i >= (1 << d.zoom)) return false;
+        patch = std::make_shared<planet::patch>(planet::patch{d.zoom, xy[0], xy[1], {}});
+        patch->pixels.resize(768*768);
+        if(!read_all(s, patch->pixels.data(), patch->pixels.size()*2)) return false;
+      }
+      p.flying.visit(d);
+      p.flying.tiles.restore(patch);
+      p.seen_revision = p.flying.tiles.revision;
+    }
+    p.flying.tiles.online = false;
+    p.flying.earth_mode = earth;
     for(int i = 0; i < planet::param_count; ++i) p.synth.set(i, v[std::size_t(i)]);
     if(p.host_params) p.host_params->rescan(p.host, CLAP_PARAM_RESCAN_VALUES);
     return true;
@@ -450,6 +485,11 @@ namespace
     auto &p = self(c);
     if(id != p.timer) return;
     p.window.update(0);
+    if(p.flying.earth_mode && p.seen_revision != p.flying.tiles.revision)
+    {
+      p.seen_revision = p.flying.tiles.revision;
+      p.dirty();
+    }
   }
   clap_plugin_timer_support_t const timer_support = { t_tick };
 
@@ -457,6 +497,7 @@ namespace
   bool p_init(clap_plugin_t const *c)
   {
     auto &p = self(c);
+    p.host_state = static_cast<clap_host_state_t const *>(p.host->get_extension(p.host, CLAP_EXT_STATE));
     p.timers = static_cast<clap_host_timer_support_t const *>(p.host->get_extension(p.host, CLAP_EXT_TIMER_SUPPORT));
     p.host_params = static_cast<clap_host_params_t const *>(p.host->get_extension(p.host, CLAP_EXT_PARAMS));
     return true;

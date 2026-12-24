@@ -48,6 +48,7 @@ extern "C"
 {
   float planet_old_fmodf(float, float);
   double planet_old_fmod(double, double);
+  double planet_old_sinh(double);
   float planet_old_atan2f(float, float);
   float planet_old_acosf(float);
   void *planet_old_dlopen(char const *, int);
@@ -56,6 +57,7 @@ extern "C"
   char *planet_old_dlerror();
 }
 __asm__(".symver planet_old_fmodf, fmodf@GLIBC_2.2.5");
+__asm__(".symver planet_old_sinh, sinh@GLIBC_2.2.5");
 __asm__(".symver planet_old_fmod, fmod@GLIBC_2.2.5");
 __asm__(".symver planet_old_atan2f, atan2f@GLIBC_2.2.5");
 __asm__(".symver planet_old_acosf, acosf@GLIBC_2.2.5");
@@ -65,6 +67,7 @@ __asm__(".symver planet_old_dlclose, dlclose@GLIBC_2.2.5");
 __asm__(".symver planet_old_dlerror, dlerror@GLIBC_2.2.5");
 
 PLANET_HIDDEN float fmodf(float x, float y) { return planet_old_fmodf(x, y); }
+PLANET_HIDDEN double sinh(double x) { return planet_old_sinh(x); }
 PLANET_HIDDEN double fmod(double x, double y) { return planet_old_fmod(x, y); }
 PLANET_HIDDEN float atan2f(float y, float x) { return planet_old_atan2f(y, x); }
 PLANET_HIDDEN float acosf(float x) { return planet_old_acosf(x); }

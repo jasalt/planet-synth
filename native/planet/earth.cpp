@@ -176,6 +176,7 @@ namespace planet
         {
           std::lock_guard lock(gate);
           seen = generation;
+          if(!active || (!streaming && published && published->z == wanted.zoom && published->x == col(wanted) && published->y == row(wanted))) continue;
           d = wanted;
           net = streaming;
         }
@@ -215,8 +216,15 @@ namespace planet
   {
     online = false;
     std::lock_guard lock(impl->gate);
+    if(p)
+    {
+      double step = span(p->z);
+      impl->wanted = {float(geographic(180 - (p->y+.5)*step)), float((p->x+.5)*step-180), p->z};
+    }
     impl->published = std::move(p);
-    impl->active = false;
+    impl->active = bool(impl->published);
+    loaded = impl->active ? 9 : 0;
+    failed = false;
     impl->streaming = false;
     ++impl->generation;
     ++revision;

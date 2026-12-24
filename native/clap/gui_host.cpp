@@ -43,7 +43,7 @@ namespace
     // From the plugin: 'b'egin, 'v'alue or 'e'nd, and the parameter.
     struct sent { char what; clap_id id; double x; };
     std::vector<sent> edits;
-    int flushes{ 0 };
+    int flushes{ 0 }, dirty{ 0 };
     std::vector<float> sound;
     Window parent{};
   };
@@ -142,11 +142,12 @@ namespace
   }
   bool load(instance const &i, std::string from)
   {
-    clap_istream_t const s = { &from, [](clap_istream_t const *in, void *data, uint64_t n) {
-                                auto &rest = *static_cast<std::string *>(in->ctx);
+    std::string_view view(from);
+    clap_istream_t const s = { &view, [](clap_istream_t const *in, void *data, uint64_t n) {
+                                auto &rest = *static_cast<std::string_view *>(in->ctx);
                                 n = std::min<uint64_t>({ n, 5, rest.size() });
                                 std::memcpy(data, rest.data(), n);
-                                rest.erase(0, n);
+                                rest.remove_prefix(n);
                                 return int64_t(n);
                               } };
     return i.state->load(i.plugin, &s);
@@ -154,6 +155,8 @@ namespace
 
   void const *extension(clap_host_t const *, char const *id)
   {
+    static clap_host_state_t const state{ [](clap_host_t const *h) { ++of(h).dirty; } };
+    if(!std::strcmp(id, CLAP_EXT_STATE)) return &state;
     if(!std::strcmp(id, CLAP_EXT_PARAMS)) return &host_params;
     return std::strcmp(id, CLAP_EXT_TIMER_SUPPORT) ? nullptr : &timer_support;
   }
@@ -316,6 +319,32 @@ int main(int argc, char **argv)
     run({ &a, &b }, 100);
     check(value(b, 2) == 310 && pixels(b) != here, "host automation updates the window");
     check(b.edits.empty(), "and is not sent back");
+
+    a.edits.clear();
+    planet::test::drag(child(a), 35, 18, 35, 18);
+    run({ &a, &b }, 200);
+    planet::test::drag(child(a), 400, 200, 425, 250);
+    run({ &a, &b }, 150);
+    std::string earth, clone;
+    check(a.dirty >= 2 && a.edits.empty(), "Earth navigation is local and marks state dirty");
+    check(save(a, earth) && earth[4] == 3 && earth[12] == 2, "Earth preset saved");
+    check(!load(b, earth.substr(0, earth.size()-1)), "reject truncated Earth state");
+    check(load(b, earth) && save(b, clone) && clone == earth, "Earth clone");
+    if(argc > 2 && !std::strcmp(argv[2], "--live"))
+    {
+      planet::test::drag(child(a), 510, 18, 510, 18);
+      for(int k = 0; k < 60 && earth.size() < 1000000; ++k)
+      {
+        run({ &a, &b }, 250);
+        earth.clear();
+        save(a, earth);
+      }
+      clone.clear();
+      check(earth.size() > 1000000 && load(b, earth) && save(b, clone) && clone == earth, "S3 terrain survives cloning");
+    }
+    check(load(b, saved), "return to Mars");
+    automate(b, 2, 310);
+    run({ &a, &b }, 150);
 
     check(a.gui->set_size(a.plugin, 800, 480), "resize");
     XResizeWindow(display, a.parent, 800, 480);

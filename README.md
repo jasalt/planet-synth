@@ -1,6 +1,6 @@
 # planet-synth
 
-A synth whose wavetable is scanned from Mars elevation data. See
+A synth whose wavetable is scanned from Mars or Earth elevation data. See
 [PLAN.md](PLAN.md) for the design; tasks are tracked with `bd`.
 
 ```sh
@@ -31,6 +31,28 @@ To install the plugin, close Bitwig and copy `target/planet-synth.clap` to
 `~/.clap/`.
 
 The Nix flake expects a `clojurenative` checkout next to this directory.
+
+## Earth
+
+Click **Earth** for the embedded Grand Canyon preset. Choose a landmark or
+click the world map, then drag the terrain for fine positioning. **− / +**
+change the scale. Earth uses Web Mercator (±85°); distances are approximate.
+Zoom stops at 10 because higher levels can lose the seabed.
+
+**Stream S3** opts this instance into network access. The server sees your IP
+and the visited tile coordinates. The plugin fetches a 3×3 neighbourhood and
+switches to it when complete. Until then it uses the previous patch if nearby,
+the embedded canyon tile or a very coarse world map (possibly almost silent).
+Toggle streaming off and on to retry. The PNG cache in
+`$XDG_CACHE_HOME/planet-synth` (default `~/.cache/planet-synth`, inside the
+app cache in Flatpak) has no size limit; remove it with the app closed if needed.
+`PLANET_TILES_URL` overrides the HTTPS Terrarium root, without a trailing slash.
+
+World, Earth coordinates and zoom are local to the instrument. The original DAW
+latitude/longitude parameters still control Mars only. Width and length automate
+as before but scale with Earth zoom. Save after **9/9** to include the active
+terrain in the project (~1.2 MB). Network permission is not saved. See
+[maps/README.md](maps/README.md) for sources.
 
 ## Origin
 

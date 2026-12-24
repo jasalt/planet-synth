@@ -1,6 +1,15 @@
 # Maps
 
-Map files are downloaded, not committed. Run `scripts/fetch-map`.
+Run `scripts/fetch-map` for Mars. The two Earth fallback PNGs are committed.
+
+## Earth
+
+[Mapzen Terrain Tiles on AWS Open Data](https://registry.opendata.aws/terrain-tiles/),
+`https://s3.amazonaws.com/elevation-tiles-prod/terrarium/{z}/{x}/{y}.png`.
+`earth.png` is 0/0/0 and `canyon.png` is 8/48/100. Heights are rounded to
+whole metres. See the Earth Credits popup and [provider attribution and licence
+links](https://github.com/tilezen/joerd/blob/master/docs/attribution.md).
+The data is not covered by the code licence.
 
 ## mars-vm-128.i16
 
