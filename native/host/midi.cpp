@@ -192,4 +192,14 @@ namespace planet::midi
 
   bool take(event &e) { return q.pop(e); }
   long long dropped() { return q.dropped.load(std::memory_order_relaxed); }
+
+  // When the process exits: destroying a running std::thread would abort it.
+  // Last in the file, so it runs before the state above is destroyed.
+  namespace
+  {
+    struct closer
+    {
+      ~closer() { close(); }
+    } const at_exit;
+  }
 }

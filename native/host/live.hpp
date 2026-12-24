@@ -3,19 +3,24 @@
 #pragma once
 
 #include "planet/engine.hpp"
+#include "planet/flight.hpp"
 #include "planet/map.hpp"
 #include "planet/window.hpp"
 
 namespace planet::live
 {
   engine &synth();
+  flight &flying(); // rebuilds synth()'s wavetable
 
   // Loads the file written by scripts/fetch-map. Later calls do nothing.
   bool load_map(char const *path);
   map const &world(); // false until loaded
   char const *error();
 
-  void attach(); // play synth() through the running audio driver
+  // Play synth() on the audio driver, and start the flight if the map is loaded.
+  void attach();
+  // The audio callback, for tests that render without a driver.
+  void source(float *out, int n);
 
   // The window has its own thread. ui_code draws it and can be replaced at any
   // time.

@@ -40,5 +40,7 @@
       (check "reopened and drawing" (and (ui/open?) (> (ui/frames) 2))))
     (ui/reset-ui!)
     (sleep-ms 100)
-    (ui/close!)
-    (if (zero? @bad) (println "window knob, picture, live code and reopen passed") (cpp/exit 1))))
+    ;; Left open: exit must stop it. Returning from -main would not do, as jank
+    ;; then frees compiled code before exit handlers run.
+    (when (zero? @bad) (println "window knob, picture, live code and reopen passed"))
+    (cpp/exit (cpp/cast cpp/int (if (zero? @bad) 0 1)))))

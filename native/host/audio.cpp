@@ -138,4 +138,14 @@ namespace planet::audio
     n_xruns = 0;
     max_ns = 0;
   }
+
+  // When the process exits: destroying a running std::thread would abort it.
+  // Last in the file, so it runs before the state above is destroyed.
+  namespace
+  {
+    struct closer
+    {
+      ~closer() { stop(); }
+    } const at_exit;
+  }
 }

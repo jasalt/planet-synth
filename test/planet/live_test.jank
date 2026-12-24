@@ -1,0 +1,60 @@
+(ns planet.live-test
+  "Flying from the REPL while MIDI notes play on the null driver."
+  (:require [planet.audio :as audio]
+            [planet.core :as planet])
+  (:include "host/live.hpp" "unistd.h"))
+
+(cpp/raw "namespace planet::live_test {
+  // The bank that plays now: its longitude and RMS level.
+  inline double lon() { auto const *b = live::synth().playing(); return b ? b->from.longitude : 0; }
+  inline double level() {
+    auto const *b = live::synth().playing();
+    double e = 0;
+    for(int i = 0; i < points; ++i) e += double(b->cycle(0, 20)[i]) * b->cycle(0, 20)[i];
+    return std::sqrt(e / points);
+  }
+}")
+
+(defn- sleep-ms [ms] (cpp/usleep (cpp/cast cpp/int (* 1000 ms))))
+(defn- near? [a b] (< (abs (- a b)) 0.001))
+(defn- refused? [f] (= :refused (try (f) (catch cpp/jank.runtime.object_ref _ :refused))))
+
+(defn -main [& _]
+  (let [bad (atom 0)
+        check (fn [label ok] (when-not ok (swap! bad inc) (println "FAILED:" label)))
+        active #(cpp/.active (cpp/planet.live.synth))]
+    (planet/start! {:driver :null})
+    (audio/reset-stats!)
+    (planet/note-on! 45)
+    (planet/note-on! 52)
+    (sleep-ms 100)
+    (check "flies from the default place" (near? 289 (cpp/planet.live_test.lon)))
+    (check "fly! returns the values" (near? 300 (:lon (planet/fly! {:lat -13.4 :lon 300 :heading 90 :width 6}))))
+    (sleep-ms 150)
+    (check "the new place plays" (near? 300 (cpp/planet.live_test.lon)))
+    (check "values are kept in range" (near? 1 (planet/set! :morph 7)))
+    (check "true for a switch" (near? 1 (planet/set! :align true)))
+    (check "unknown parameter" (refused? #(planet/set! :cutoff 1)))
+    (check "fly! is all or nothing" (and (refused? #(planet/fly! {:lon 310 :cutoff 1})) (near? 300 (planet/value :lon))))
+    (check "not a number" (refused? #(planet/set! :lon "300")))
+    (let [here (planet/state)]
+      (planet/fly! {:lon 280 :morph 0 :align false})
+      (planet/fly! here)
+      (check "state goes back" (= here (planet/state))))
+    (sleep-ms 150)
+    (let [before (cpp/planet.live_test.level)
+          _ (planet/live-scan! "scan_strip(work, m, s, out); for(float &x : out.data) x *= 0.5f;")
+          _ (sleep-ms 150)
+          after (cpp/planet.live_test.level)]
+      (check (str "new scanner in use: " before " -> " after) (< 0.49 (/ after before) 0.51))
+      (planet/reset-scan!)
+      (sleep-ms 150)
+      (check "scanner restored" (near? before (cpp/planet.live_test.level))))
+    (check "notes held throughout" (= 2 (active)))
+    (println (pr-str [(planet/flight-stats) (audio/stats)]))
+    (check "no xruns" (zero? (:xruns (audio/stats))))
+    (planet/all-notes-off!)
+    (sleep-ms 600)
+    (check "notes end" (= 0 (active)))
+    (planet/stop!)
+    (if (zero? @bad) (println "live flight, parameters and scanner passed") (cpp/exit 1))))

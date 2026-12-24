@@ -3,8 +3,13 @@
 
      (planet/start!)
      (planet/note-on! 57)
+     (planet/fly! {:lat -9.5 :lon 289 :heading 90 :width 8})
+     (planet/set! :morph 0.4)
+     (planet/state)
+     (planet/live-scan! \"...C++...\")    ; replace the scanner while it plays
      (planet/live-voice! \"...C++...\")   ; replace the voice while it plays"
-  (:require [planet.audio :as audio])
+  (:require [planet.audio :as audio]
+            [planet.params :as params])
   (:include "host/live.hpp" "host/midi.hpp"))
 
 (def map-file "maps/mars-vm-128.i16")
@@ -23,9 +28,11 @@
   (cpp/.at (cpp/planet.live.world) (cpp/cast cpp/double lat) (cpp/cast cpp/double lon)))
 
 (defn start!
-  "Start audio (options as planet.audio/start!) and play the synth on it."
+  "Load the map, start audio (options as planet.audio/start!) and play the
+   synth on it."
   ([] (start! {}))
   ([opts]
+   (load-map!)
    (cpp/planet.live.attach)
    (audio/start! opts)))
 
@@ -41,6 +48,66 @@
   ([n velocity] (send! 1 n (max 1 (int (* 127 velocity))))))
 (defn note-off! [n] (send! 2 n 0))
 (defn all-notes-off! [] (send! 3 123 0))
+
+(defn midi!
+  "Listen to every connected MIDI device. Returns how many, or nil if MIDI is
+   not available."
+  []
+  (when (cpp/planet.midi.open)
+    (cpp/planet.midi.connect_all)))
+
+(defn- param-index [k]
+  (or (params/index k)
+      (throw (ex-info (str "no parameter " k "; one of " (pr-str (mapv :key params/table))) {:param k}))))
+
+(defn value
+  "The value of parameter k."
+  [k]
+  (cpp/.get (cpp/planet.live.synth) (cpp/cast cpp/int (param-index k))))
+
+(defn set!
+  "Set parameter k (see planet.params/table). Values are kept in range; for
+   :align, true and false work too. Returns the value now in use."
+  [k v]
+  (let [i (param-index k)
+        x (cond (true? v) 1 (false? v) 0 :else v)]
+    (when-not (number? x)
+      (throw (ex-info (str "not a number: " (pr-str v)) {:param k :value v})))
+    (cpp/.set (cpp/planet.live.synth) (cpp/cast cpp/int i) (cpp/cast cpp/float x))
+    (value k)))
+
+(defn fly!
+  "Set several parameters, such as {:lat -9.5 :lon 289 :heading 90 :width 8}."
+  [params]
+  (doseq [k (keys params)] (param-index k)) ; all or nothing
+  (reduce (fn [m [k v]] (assoc m k (set! k v))) {} params))
+
+(defn state
+  "All parameter values. Give it to fly! to return here."
+  []
+  (into {} (map (fn [{:keys [key]}] [key (value key)]) params/table)))
+
+(defn flight-stats
+  "Wavetable rebuilds so far, ticks that had to wait for one, and build times."
+  []
+  (let [f (cpp/& (cpp/planet.live.flying))]
+    {:builds (cpp/.load (cpp/.-builds f))
+     :late (cpp/.load (cpp/.-late f))
+     :build-ms (cpp/.load (cpp/.-build_ms f))
+     :max-build-ms (cpp/.load (cpp/.-max_build_ms f))}))
+
+(defn live-scan!
+  "Compile a new scanner and rebuild the wavetable with it. body is C++ with
+   work (planet::scanner&), m (planet::map const&), s (planet::strip const&)
+   and out (planet::bank&) in scope. It runs on the worker thread."
+  [body]
+  (let [n (audio/next-version!)]
+    (audio/compile-cpp!
+     (str "#include \"host/live.hpp\"\n"
+          "namespace planet::" n " {\n"
+          "  inline void code(scanner &work, map const &m, strip const &s, bank &out) {\n" body "\n  }\n"
+          "  static bool set = (live::flying().code.store(&code), true);\n}"))))
+(defn reset-scan! [] (live-scan! "scan_strip(work, m, s, out);"))
 
 (defn live-voice!
   "Compile a new voice and switch to it at the next block. body is C++ with
