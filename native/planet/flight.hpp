@@ -16,6 +16,7 @@
 #include <atomic>
 #include <chrono>
 #include <climits>
+#include <mutex>
 #include <thread>
 
 #include <linux/futex.h>
@@ -79,6 +80,20 @@ namespace planet
       synth.silence();
     }
     bool running() const { return worker.joinable(); }
+
+    // For display: the newest cycle at `morph`, about -1..1. Any thread but the
+    // audio thread. Returns false before the first bank.
+    static constexpr int shape_points = 256;
+    bool waveform(float morph, float *out)
+    {
+      std::lock_guard const lock(shape_gate);
+      if(shape.empty()) return false;
+      float const y = std::clamp(morph, 0.0f, 1.0f) * (rows - 1);
+      int const r = std::min(int(y), rows - 2);
+      float const *a = shape.data() + r * shape_points, *b = a + shape_points;
+      for(int i = 0; i < shape_points; ++i) out[i] = a[i] + (b[i] - a[i]) * (y - r);
+      return true;
+    }
 
     // Restart the tick, for repeatable renders.
     void rewind() { until_tick = 0; }
@@ -168,11 +183,27 @@ namespace planet
     {
       auto const from = std::chrono::steady_clock::now();
       asked_code(work_memory, world, asked, *job);
+      publish(*job);
       float const ms = std::chrono::duration<float, std::milli>(std::chrono::steady_clock::now() - from).count();
       build_ms = ms;
       max_build_ms = std::max(max_build_ms.load(), ms);
       builds.fetch_add(1);
     }
+
+    // The octave whose harmonics fit in shape_points.
+    void publish(bank const &b)
+    {
+      constexpr int octave = 2, step = points / shape_points;
+      static_assert((top_harmonic >> octave) * 2 <= shape_points);
+      std::lock_guard const lock(shape_gate);
+      shape.resize(std::size_t(rows) * shape_points);
+      for(int r = 0; r < rows; ++r)
+        for(int i = 0; i < shape_points; ++i) shape[std::size_t(r) * shape_points + i] = b.cycle(octave, r)[i * step];
+    }
+
+    // Shared by the worker and the window, never the audio thread.
+    std::mutex shape_gate;
+    std::vector<float> shape; // rows x shape_points
 
     map world;
     scanner work_memory;

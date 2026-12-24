@@ -15,6 +15,7 @@
 (defn -main [& _]
   (let [bad (atom 0)
         check (fn [label ok] (when-not ok (swap! bad inc) (println "FAILED:" label)))]
+    (planet/start! {:driver :null})
     (println "renderer:" (ui/open!))
     (sleep-ms 500)
     (check (str "draws frames: " (ui/frames)) (> (ui/frames) 10))
@@ -39,12 +40,24 @@
           _ (ui/reset-view!)
           _ (ui/palette! palette/mars)
           back (shot!)]
+      (check "the waveform is shown" (cpp/planet.live.has_waveform))
       (check "still when nothing changes" (same? start again))
       (check "the view follows flight" (not (same? start flown)))
       (check "the view follows Morph" (not (same? flown morphed)))
       (check "live palette" (not (same? morphed recoloured)))
       (check "live renderer" (not (same? recoloured inverted)))
       (check "view and palette restored" (same? morphed back)))
+    ;; Every parameter by mouse: 30 px up from its default.
+    (doseq [{:keys [key default scale]} params/table]
+      (planet/set! key default)
+      (sleep-ms 50)
+      (let [i (cpp/cast cpp/int (params/index key))
+            x (cpp/planet.live.control_x i)
+            y (cpp/planet.live.control_y i)]
+        (drag! x y (if (= :steps scale) y (- y 30)))
+        (sleep-ms 50)
+        (check (str key " follows the mouse: " default " to " (planet/value key)) (> (planet/value key) (+ default 0.001)))
+        (planet/set! key default)))
     (planet/set! :morph 0)
     ;; A new UI, with the knob at a known place, while the window is open.
     (ui/live-ui! "ImGui::SetNextWindowPos(ImVec2(0, 0));

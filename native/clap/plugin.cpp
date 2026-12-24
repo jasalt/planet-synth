@@ -25,7 +25,8 @@ namespace
     planet::engine synth;
     // Main thread only.
     planet::map world; // none yet
-    planet::model shown{ synth, world };
+    planet::flight flying{ synth }; // not started without a map
+    planet::model shown{ flying, world };
     planet::window window{ shown, ui_code };
     uint32_t width{ 960 }, height{ 600 };
     clap_host_timer_support_t const *timers{};
@@ -168,8 +169,8 @@ namespace
   }
   bool g_adjust(clap_plugin_t const *, uint32_t *w, uint32_t *h)
   {
-    *w = std::clamp(*w, 320u, 4096u);
-    *h = std::clamp(*h, 200u, 4096u);
+    *w = std::clamp(*w, 800u, 4096u);
+    *h = std::clamp(*h, 480u, 4096u);
     return true;
   }
   bool g_set_size(clap_plugin_t const *c, uint32_t w, uint32_t h)

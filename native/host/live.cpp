@@ -23,7 +23,7 @@ namespace planet::live
     flight &the_flight = *new flight(the_engine);
     std::vector<std::int16_t> &samples = *new std::vector<std::int16_t>;
     map the_map;
-    model &the_model = *new model(the_engine, the_map);
+    model &the_model = *new model(the_flight, the_map);
     std::string last_error;
   }
 
@@ -42,6 +42,15 @@ namespace planet::live
 
   engine &synth() { return the_engine; }
   model &shown() { return the_model; }
+  int control_x(int i) { return the_model.control_x[i]; }
+  int control_y(int i) { return the_model.control_y[i]; }
+  bool has_waveform()
+  {
+    float y[flight::shape_points];
+    if(!the_flight.waveform(the_engine.get(morph), y)) return false;
+    auto const [low, high] = std::minmax_element(y, y + flight::shape_points);
+    return *high - *low > 0.01f;
+  }
   flight &flying() { return the_flight; }
   map const &world() { return the_map; }
   char const *error() { return last_error.c_str(); }

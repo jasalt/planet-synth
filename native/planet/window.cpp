@@ -40,7 +40,7 @@ namespace planet
     puglSetEventFunc(view, &on_event);
     puglSetViewString(view, PUGL_WINDOW_TITLE, title);
     puglSetSizeHint(view, PUGL_DEFAULT_SIZE, PuglSpan(w), PuglSpan(h));
-    puglSetSizeHint(view, PUGL_MIN_SIZE, 320, 200);
+    puglSetSizeHint(view, PUGL_MIN_SIZE, 800, 480);
     puglSetViewHint(view, PUGL_RESIZABLE, 1);
     puglSetViewHint(view, PUGL_CONTEXT_VERSION_MAJOR, 3);
     puglSetViewHint(view, PUGL_CONTEXT_VERSION_MINOR, 3);

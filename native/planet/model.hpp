@@ -12,13 +12,16 @@ namespace planet
   struct model
   {
     engine &synth;
+    flight &flying;
     map const &world; // may be empty; must not change while a window is open
     // Replaceable while the window is open.
     std::atomic<view_fn> view_code{ &draw_ridges };
     std::atomic<palette const *> colours{ &mars_colours };
     // Belongs to the window's thread.
     picture terrain;
+    // Where each parameter's control was drawn, for tests.
+    std::atomic<int> control_x[param_count]{}, control_y[param_count]{};
 
-    model(engine &synth, map const &world) : synth(synth), world(world) {}
+    model(flight &flying, map const &world) : synth(flying.synth), flying(flying), world(world) {}
   };
 }

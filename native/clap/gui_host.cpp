@@ -157,11 +157,11 @@ namespace
   {
     return std::set<unsigned long>(p.begin(), p.end()).size() > 20;
   }
-  // The part below the terrain view: the knob. 960 wide: from y = 422.
+  // The part below the terrain view: the controls. 960 x 600: from y = 440.
   std::vector<unsigned long> knob(instance const &i)
   {
     auto const p = pixels(i);
-    return p.size() == 480 * 300 ? std::vector(p.begin() + 480 * 211, p.end()) : std::vector<unsigned long>{};
+    return p.size() == 480 * 300 ? std::vector(p.begin() + 480 * 220, p.end()) : std::vector<unsigned long>{};
   }
 }
 
@@ -189,9 +189,10 @@ int main(int argc, char **argv)
     run({ &a, &b }, 600);
     check(drawn(pixels(a)) && drawn(pixels(b)), "both windows show the UI");
 
-    // The Morph knob is at (8, 425), 44 px wide.
+    // The Morph knob is centred on (526, 536). End above the controls, as they
+    // light up under the pointer.
     auto const a0 = knob(a), b0 = knob(b);
-    check(planet::test::drag(child(a), 30, 447, 379), "mouse events sent");
+    check(planet::test::drag(child(a), 526, 536, 420), "mouse events sent");
     run({ &a, &b }, 400);
     check(!a0.empty() && knob(a) != a0, "the knob follows a drag");
     check(!b0.empty() && knob(b) == b0, "the other instance does not");
@@ -207,10 +208,10 @@ int main(int argc, char **argv)
     run({ &a, &b }, 100);
     check(knob(b) == knob(a), "the clone shows the same knob");
 
-    check(a.gui->set_size(a.plugin, 640, 480), "resize");
-    XResizeWindow(display, a.parent, 640, 480);
+    check(a.gui->set_size(a.plugin, 800, 480), "resize");
+    XResizeWindow(display, a.parent, 800, 480);
     run({ &a, &b }, 300);
-    check(pixels(a).size() == 320 * 240 && drawn(pixels(a)), "draws at the new size");
+    check(pixels(a).size() == 400 * 240 && drawn(pixels(a)), "draws at the new size");
     a.gui->hide(a.plugin);
     run({ &a, &b }, 100);
     check(pixels(a).empty() && drawn(pixels(b)), "hides alone");

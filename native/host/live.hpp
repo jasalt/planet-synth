@@ -26,6 +26,9 @@ namespace planet::live
   // The window has its own thread. Load the map before opening it. ui_code
   // draws it and can be replaced at any time.
   model &shown();
+  int control_x(int param); // where the window shows a parameter, for tests
+  int control_y(int param);
+  bool has_waveform(); // a cycle that is not flat is ready to show
   extern std::atomic<draw_fn> ui_code;
   bool open_window(); // waits until it is open; see error()
   void close_window();
