@@ -38,6 +38,9 @@ namespace planet
   // The crop written by scripts/fetch-map: 24S-8N, 270-330E.
   inline map mars(std::int16_t const *data) { return { data, mars_rows, mars_cols, 8, 270, 128 }; }
 
+  // The same crop after halve(), as the plugin embeds it.
+  inline map mars_half(std::int16_t const *data) { return { data, mars_rows / 2, mars_cols / 2, 8, 270, 64 }; }
+
   // Half the resolution, each pixel the mean of 2 x 2. `store` holds the samples.
   inline map halve(map const &m, std::vector<std::int16_t> &store)
   {

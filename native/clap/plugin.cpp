@@ -1,6 +1,5 @@
 // CLAP wrapper around the shared engine. No ClojureNative at runtime.
-// Adapted from jank-synth 91e4163. It has no map or parameters yet and plays
-// the engine's test tone.
+// Adapted from jank-synth 91e4163. It has no CLAP parameters yet.
 #include "planet/engine.hpp"
 #include "planet/ui.hpp"
 #include "planet/window.hpp"
@@ -14,6 +13,8 @@
 #include <cstdio>
 #include <cstring>
 
+extern "C" std::int16_t const planet_map_data[]; // map_data.S
+
 namespace
 {
   std::atomic<planet::draw_fn> const ui_code{ &planet::draw_ui };
@@ -23,9 +24,9 @@ namespace
     clap_plugin_t clap{};
     clap_host_t const *host{};
     planet::engine synth;
+    planet::flight flying{ synth }; // runs while the plugin is active
     // Main thread only.
-    planet::map world; // none yet
-    planet::flight flying{ synth }; // not started without a map
+    planet::map const world{ planet::mars_half(planet_map_data) };
     planet::model shown{ flying, world };
     planet::window window{ shown, ui_code };
     uint32_t width{ 960 }, height{ 600 };
@@ -33,8 +34,6 @@ namespace
     clap_id timer{ CLAP_INVALID_ID };
     clap_host_state_t const *host_state{};
     std::array<float, planet::param_count> known{}; // as last seen by the host
-
-    plugin() { synth.voice_code = &planet::test_tone; }
 
     void close_window()
     {
@@ -89,7 +88,7 @@ namespace
       uint32_t const n = p->frames_count, count = p->in_events ? p->in_events->size(p->in_events) : 0;
       uint32_t at = 0;
       auto render_to = [&](uint32_t end) {
-        if(end > at) synth.render(out.data32[0] + at, int(end - at));
+        if(end > at) flying.render(out.data32[0] + at, int(end - at));
         at = std::max(at, end);
       };
       for(uint32_t i = 0; i < count; ++i)
@@ -318,11 +317,13 @@ namespace
   }
   bool p_activate(clap_plugin_t const *c, double rate, uint32_t, uint32_t)
   {
-    self(c).synth.sample_rate = float(rate);
-    self(c).synth.reset();
+    auto &p = self(c);
+    p.synth.sample_rate = float(rate);
+    p.synth.reset();
+    p.flying.start(p.world);
     return true;
   }
-  void p_deactivate(clap_plugin_t const *) {}
+  void p_deactivate(clap_plugin_t const *c) { self(c).flying.stop(); }
   bool p_start(clap_plugin_t const *) { return true; }
   void p_stop(clap_plugin_t const *) {}
   void p_reset(clap_plugin_t const *c) { self(c).synth.reset(); }

@@ -14,10 +14,16 @@ flags=(-std=c++20 -O2 -Wall -Wextra -I native "${gui_flags[@]}" $(pkg-config --c
 # Nix store. libstdc++ stays dynamic, because the static one needs new glibc
 # symbols. ImGui and Pugl stay private to the plugin (--exclude-libs), as a
 # host or another plugin may contain other versions.
+if [[ ! -f target/mars-64.i16 || -n $(find maps/mars-vm-128.i16 native/clap/halve_map.cpp native/planet/map.hpp -newer target/mars-64.i16) ]]; then
+  clang++ "${flags[@]}" native/clap/halve_map.cpp -o target/halve-map
+  target/halve-map maps/mars-vm-128.i16 target/mars-64.i16.tmp
+  mv -f target/mars-64.i16.tmp target/mars-64.i16
+fi
+clang -c -fPIC native/clap/map_data.S -o target/map_data.o
 out=target/planet-synth.clap
 clang++ "${flags[@]}" -fPIC -shared -fvisibility=hidden -mtls-dialect=gnu -Wl,--no-undefined -Wl,--exclude-libs,ALL \
   native/clap/plugin.cpp native/planet/window.cpp native/clap/glibc_compat.cpp \
-  target/libgui.a $(pkg-config --libs gl x11) -ldl -o "$out.tmp"
+  target/map_data.o target/libgui.a $(pkg-config --libs gl x11) -ldl -o "$out.tmp"
 patchelf --remove-rpath "$out.tmp"
 mv -f "$out.tmp" "$out"
 clang++ "${flags[@]}" native/clap/test_host.cpp -ldl -o target/clap-host
