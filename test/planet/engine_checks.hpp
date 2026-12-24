@@ -109,6 +109,19 @@ namespace planet::test
     float d = 0;
     for(int i = 0; i < 48000; ++i) d = std::max(d, std::fabs(a[i] - c[i]));
     check(d < 1e-6f, "block size does not matter", d);
+
+    e->set(heading, 370);
+    check(e->get(heading) == 10, "heading wraps", e->get(heading));
+    e->set(heading, -90);
+    check(e->get(heading) == 270, "heading wraps below 0", e->get(heading));
+    e->set(heading, 360);
+    check(e->get(heading) == 360, "the top of a range is allowed", e->get(heading));
+    e->set(width, 99);
+    check(e->get(width) == 12, "values stay in range", e->get(width));
+    e->set(align, 0.7f);
+    check(e->get(align) == 1, "steps are whole", e->get(align));
+    e->set(level, NAN);
+    check(e->get(level) == 0.5f, "NaN is ignored", e->get(level));
     return check.failed;
   }
 }

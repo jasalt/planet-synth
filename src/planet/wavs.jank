@@ -14,7 +14,8 @@
    Strip keys: :lat :lon :heading :width :length :tilt :morph
    :align (:off :fundamental :best-match) :gain (:per-row :per-bank) :half?"
   (:require [clojure.string :as str]
-            [planet.core :as planet])
+            [planet.core :as planet]
+            [planet.params :as params])
   (:include "planet/offline.hpp" "host/live.hpp" "filesystem"))
 
 (def start-strip
@@ -84,9 +85,8 @@
    (concat [[:saw] [:mark "saw"]] (hold a2 4)
            [[:at {:lat -13.4 :lon 299}] [:mark "canyon"]] (hold a2 4))})
 
-(def ^:private param-index {:morph 5 :attack 8 :release 9 :level 10})
 (defn- set-param! [k v]
-  (cpp/planet.offline.set (cpp/cast cpp/int (param-index k)) (cpp/cast cpp/double v)))
+  (cpp/planet.offline.set (cpp/cast cpp/int (params/index k)) (cpp/cast cpp/double v)))
 
 (def ^:private align-index {:off 0 :fundamental 1 :best-match 2})
 

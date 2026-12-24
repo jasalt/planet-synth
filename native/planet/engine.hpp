@@ -7,6 +7,7 @@
 // from any thread. Nothing here allocates or locks.
 #pragma once
 
+#include "planet/params.hpp"
 #include "planet/scan.hpp"
 
 #include <algorithm>
@@ -21,13 +22,18 @@ namespace planet
   constexpr float steal_fade = 0.003f; // seconds
   constexpr float bank_fade = 0.02f;
 
-  enum param : int
+  // The nearest allowed value of parameter i. x must be finite.
+  inline float allowed(int i, float x)
   {
-    latitude, longitude, heading, width, length, // flight
-    morph, tilt, align,                          // wavetable
-    attack, release, level,                      // voice
-    param_count
-  };
+    param_info const &p = param_table[i];
+    if(p.shape == scale::steps) x = std::round(x);
+    if(p.shape == scale::wrap && (x < p.low || x > p.high))
+    {
+      float const span = p.high - p.low;
+      x -= span * std::floor((x - p.low) / span);
+    }
+    return std::clamp(x, p.low, p.high);
+  }
 
   struct voice
   {
@@ -152,13 +158,12 @@ namespace planet
 
     engine()
     {
-      float const d[param_count] = { -9.5f, 289, 90, 8, 4, 0, 0, 0, 0.01f, 0.3f, 0.5f };
-      for(int i = 0; i < param_count; ++i) params[i].store(d[i], std::memory_order_relaxed);
+      for(int i = 0; i < param_count; ++i) params[i].store(param_table[i].initial, std::memory_order_relaxed);
     }
 
     void set(int i, float x)
     {
-      if(i >= 0 && i < param_count && std::isfinite(x)) params[i].store(x, std::memory_order_relaxed);
+      if(i >= 0 && i < param_count && std::isfinite(x)) params[i].store(allowed(i, x), std::memory_order_relaxed);
     }
     float get(int i) const
     {

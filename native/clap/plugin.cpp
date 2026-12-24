@@ -206,20 +206,7 @@ namespace
                                   g_parent, g_transient, g_title, g_show, g_hide };
 
   // Saved state, little-endian: "PLNT", format version, entry count, then an ID
-  // and a float per parameter. IDs are permanent: never reuse or renumber one.
-  struct saved_param
-  {
-    uint32_t id;
-    planet::param index;
-    float low, high;
-  };
-  constexpr saved_param saved_params[] = {
-    { 1, planet::latitude, -16, 0 },    { 2, planet::longitude, 278, 322 }, { 3, planet::heading, 0, 360 },
-    { 4, planet::width, 1, 12 },        { 5, planet::length, 0.5f, 10 },    { 6, planet::morph, 0, 1 },
-    { 7, planet::tilt, -1, 1 },         { 8, planet::align, 0, 1 },         { 9, planet::attack, 0.001f, 5 },
-    { 10, planet::release, 0.005f, 10 }, { 11, planet::level, 0, 1 },
-  };
-  static_assert(std::size(saved_params) == planet::param_count);
+  // and a float per parameter.
   struct state_header
   {
     char magic[4];
@@ -270,9 +257,9 @@ namespace
     auto const v = values(p);
     state_header const h{ { 'P', 'L', 'N', 'T' }, 1, planet::param_count };
     if(!write_all(s, &h, sizeof h)) return false;
-    for(auto const &q : saved_params)
+    for(int k = 0; k < planet::param_count; ++k)
     {
-      state_entry const e{ q.id, v[std::size_t(q.index)] };
+      state_entry const e{ planet::param_table[k].id, v[std::size_t(k)] };
       if(!write_all(s, &e, sizeof e)) return false;
     }
     p.known = v;
@@ -289,8 +276,8 @@ namespace
     {
       state_entry e{};
       if(!read_all(s, &e, sizeof e) || !std::isfinite(e.value)) return false;
-      for(auto const &q : saved_params)
-        if(q.id == e.id) v[std::size_t(q.index)] = std::clamp(e.value, q.low, q.high);
+      for(int k = 0; k < planet::param_count; ++k)
+        if(planet::param_table[k].id == e.id) v[std::size_t(k)] = planet::allowed(k, e.value);
     }
     for(int i = 0; i < planet::param_count; ++i) p.synth.set(i, v[std::size_t(i)]);
     p.known = v;

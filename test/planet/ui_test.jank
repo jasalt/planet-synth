@@ -1,11 +1,12 @@
 (ns planet.ui-test
   "Opens the real window (needs a display): knob, picture, live code and reopen."
   (:require [planet.core :as planet]
+            [planet.params :as params]
             [planet.ui :as ui])
   (:include "host/live.hpp" "host/drag.hpp" "unistd.h"))
 
 (defn- sleep-ms [ms] (cpp/usleep (cpp/cast cpp/int (* 1000 ms))))
-(defn- morph [] (cpp/.get (cpp/planet.live.synth) (cpp/int 5)))
+(defn- morph [] (cpp/.get (cpp/planet.live.synth) (cpp/cast cpp/int (params/index :morph))))
 (defn- drag! [x y0 y1]
   (cpp/planet.test.drag (cpp/planet.live.window_id) (cpp/cast cpp/int x) (cpp/cast cpp/int y0) (cpp/cast cpp/int y1)))
 
