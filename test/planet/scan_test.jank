@@ -1,0 +1,10 @@
+(ns planet.scan-test
+  "C++ checks in scan_checks.hpp."
+  (:require [planet.core :as planet])
+  (:include "planet/scan_checks.hpp" "host/live.hpp"))
+
+(defn -main [& _]
+  (planet/load-map!)
+  (if (zero? (cpp/planet.test.scan_checks (cpp/planet.live.world)))
+    (println "scan geometry, alignment, gain and band limits passed")
+    (cpp/exit 1)))
