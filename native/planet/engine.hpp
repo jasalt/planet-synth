@@ -284,7 +284,9 @@ namespace planet
       for(int i = 0; i < n; ++i)
       {
         morphs[i] = smooth_morph += (p[morph] - smooth_morph) * ease;
-        mixes[i] = mix = next ? std::min(1.0f, mix + 1.0f / (bank_fade * sample_rate)) : 0.0f;
+        mix = next ? std::min(1.0f, mix + 1.0f / (bank_fade * sample_rate)) : 0.0f;
+        // An S-curve: the corners of a straight fade are audible as ticks.
+        mixes[i] = mix * mix * (3 - 2 * mix);
       }
       block const b{ sample_rate, p, morphs, now, next, mixes };
       voice_fn const code = voice_code.load(std::memory_order_acquire);
