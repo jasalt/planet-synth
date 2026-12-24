@@ -6,7 +6,8 @@ data. You fly over the terrain, and the strip of land beneath you is the sound.
 It is developed as a standalone app from the ClojureNative (Cljn) REPL and
 exported as a CLAP plugin that uses the same C++ sound, terrain and UI code.
 
-Status: steps 1 and 2 done; task status is in beads (`bd ready`). Background discussion is in [idea.md](idea.md).
+Status: steps 1 to 5 done except the final user check in Bitwig and the optional
+voxel view; task status is in beads (`bd ready`). Background discussion is in [idea.md](idea.md).
 
 ## Decisions
 
@@ -240,6 +241,10 @@ two instances and cloning.
 - The scanner can be redefined while playing.
 - Offline flight renders match at buffer sizes of 64, 256 and 1024.
 
+**Outcome:** 10 minutes on an idle machine (`scripts/stress`): no clicks, xruns or
+late ticks; rebuilds about 10 ms, longest 20 ms. The bank crossfade is an S-curve,
+because a straight one ticked faintly in narrow strips.
+
 ### 4. Terrain view and controls
 
 - Ridgeline view, since each line is a wavetable frame. A voxel view is optional
@@ -267,7 +272,7 @@ renderer changes appear in the open window without a restart.
   settings.
 - State survives save and reload, and `clap-validator` passes.
 - Sound and flight automation keep working with the window closed.
-- In Bitwig (user check): it loads, plays, records and replays a flight, and
+- In Bitwig (user check, still open): it loads, plays, records and replays a flight, and
   survives closing and reopening the window.
 
 ## Risks
