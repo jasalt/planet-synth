@@ -8,6 +8,9 @@
 #include <clap/clap.h>
 
 #include <algorithm>
+#include <array>
+#include <cmath>
+#include <cstdint>
 #include <cstdio>
 #include <cstring>
 
@@ -25,6 +28,8 @@ namespace
     uint32_t width{ 960 }, height{ 600 };
     clap_host_timer_support_t const *timers{};
     clap_id timer{ CLAP_INVALID_ID };
+    clap_host_state_t const *host_state{};
+    std::array<float, planet::param_count> known{}; // as last seen by the host
 
     plugin() { synth.voice_code = &planet::test_tone; }
 
@@ -200,9 +205,110 @@ namespace
                                   g_size, g_can_resize, g_hints, g_adjust, g_set_size,
                                   g_parent, g_transient, g_title, g_show, g_hide };
 
+  // Saved state, little-endian: "PLNT", format version, entry count, then an ID
+  // and a float per parameter. IDs are permanent: never reuse or renumber one.
+  struct saved_param
+  {
+    uint32_t id;
+    planet::param index;
+    float low, high;
+  };
+  constexpr saved_param saved_params[] = {
+    { 1, planet::latitude, -16, 0 },    { 2, planet::longitude, 278, 322 }, { 3, planet::heading, 0, 360 },
+    { 4, planet::width, 1, 12 },        { 5, planet::length, 0.5f, 10 },    { 6, planet::morph, 0, 1 },
+    { 7, planet::tilt, -1, 1 },         { 8, planet::align, 0, 1 },         { 9, planet::attack, 0.001f, 5 },
+    { 10, planet::release, 0.005f, 10 }, { 11, planet::level, 0, 1 },
+  };
+  static_assert(std::size(saved_params) == planet::param_count);
+  struct state_header
+  {
+    char magic[4];
+    uint32_t version, count;
+  };
+  struct state_entry
+  {
+    uint32_t id;
+    float value;
+  };
+
+  std::array<float, planet::param_count> values(plugin const &p)
+  {
+    std::array<float, planet::param_count> v;
+    for(int i = 0; i < planet::param_count; ++i) v[std::size_t(i)] = p.synth.get(i);
+    return v;
+  }
+
+  // Streams may transfer less than asked for.
+  bool write_all(clap_ostream_t const *s, void const *data, uint64_t size)
+  {
+    auto const *at = static_cast<char const *>(data);
+    while(size)
+    {
+      int64_t const n = s->write(s, at, size);
+      if(n <= 0) return false;
+      at += n;
+      size -= uint64_t(n);
+    }
+    return true;
+  }
+  bool read_all(clap_istream_t const *s, void *data, uint64_t size)
+  {
+    auto *at = static_cast<char *>(data);
+    while(size)
+    {
+      int64_t const n = s->read(s, at, size);
+      if(n <= 0) return false;
+      at += n;
+      size -= uint64_t(n);
+    }
+    return true;
+  }
+
+  bool s_save(clap_plugin_t const *c, clap_ostream_t const *s)
+  {
+    auto &p = self(c);
+    auto const v = values(p);
+    state_header const h{ { 'P', 'L', 'N', 'T' }, 1, planet::param_count };
+    if(!write_all(s, &h, sizeof h)) return false;
+    for(auto const &q : saved_params)
+    {
+      state_entry const e{ q.id, v[std::size_t(q.index)] };
+      if(!write_all(s, &e, sizeof e)) return false;
+    }
+    p.known = v;
+    return true;
+  }
+  // Changes nothing unless all of the state is readable. Skips unknown IDs.
+  bool s_load(clap_plugin_t const *c, clap_istream_t const *s)
+  {
+    auto &p = self(c);
+    state_header h{};
+    if(!read_all(s, &h, sizeof h) || std::memcmp(h.magic, "PLNT", 4) || h.version != 1 || h.count > 1000) return false;
+    auto v = values(p);
+    for(uint32_t i = 0; i < h.count; ++i)
+    {
+      state_entry e{};
+      if(!read_all(s, &e, sizeof e) || !std::isfinite(e.value)) return false;
+      for(auto const &q : saved_params)
+        if(q.id == e.id) v[std::size_t(q.index)] = std::clamp(e.value, q.low, q.high);
+    }
+    for(int i = 0; i < planet::param_count; ++i) p.synth.set(i, v[std::size_t(i)]);
+    p.known = v;
+    return true;
+  }
+  clap_plugin_state_t const state = { s_save, s_load };
+
   void t_tick(clap_plugin_t const *c, clap_id id)
   {
-    if(id == self(c).timer) self(c).window.update(0);
+    auto &p = self(c);
+    if(id != p.timer) return;
+    p.window.update(0);
+    // Tell the host that the project has unsaved changes.
+    if(auto const v = values(p); v != p.known)
+    {
+      p.known = v;
+      if(p.host_state) p.host_state->mark_dirty(p.host);
+    }
   }
   clap_plugin_timer_support_t const timer_support = { t_tick };
 
@@ -211,6 +317,8 @@ namespace
   {
     auto &p = self(c);
     p.timers = static_cast<clap_host_timer_support_t const *>(p.host->get_extension(p.host, CLAP_EXT_TIMER_SUPPORT));
+    p.host_state = static_cast<clap_host_state_t const *>(p.host->get_extension(p.host, CLAP_EXT_STATE));
+    p.known = values(p);
     return true;
   }
   void p_destroy(clap_plugin_t const *c)
@@ -235,6 +343,7 @@ namespace
     if(!std::strcmp(id, CLAP_EXT_NOTE_PORTS)) return &note_ports;
     if(!std::strcmp(id, CLAP_EXT_GUI)) return &gui;
     if(!std::strcmp(id, CLAP_EXT_TIMER_SUPPORT)) return &timer_support;
+    if(!std::strcmp(id, CLAP_EXT_STATE)) return &state;
     return nullptr;
   }
   void p_main_thread(clap_plugin_t const *) {}

@@ -1,5 +1,5 @@
 // Window test for the plugin, as a host would use it: embeds two instances in
-// X11 windows, drags in one of them, resizes, hides, closes and reopens.
+// X11 windows, drags in one of them, copies its state to the other, resizes, hides, closes and reopens.
 //   clap-gui-host plugin.clap
 #include "host/drag.hpp"
 
@@ -10,10 +10,12 @@
 #include <dlfcn.h>
 #include <unistd.h>
 
+#include <algorithm>
 #include <cstdio>
 #include <cstring>
 #include <map>
 #include <set>
+#include <string>
 #include <vector>
 
 namespace
@@ -33,7 +35,9 @@ namespace
     clap_plugin_t const *plugin{};
     clap_plugin_gui_t const *gui{};
     clap_plugin_timer_support_t const *ticks{};
+    clap_plugin_state_t const *state{};
     std::set<clap_id> timers;
+    int dirty{ 0 };
     Window parent{};
   };
   clap_id next_timer = 1;
@@ -45,8 +49,34 @@ namespace
   }
   bool timer_remove(clap_host_t const *h, clap_id id) { return of(h).timers.erase(id) == 1; }
   clap_host_timer_support_t const timer_support = { timer_add, timer_remove };
+  void mark_dirty(clap_host_t const *h) { ++of(h).dirty; }
+  clap_host_state_t const host_state = { mark_dirty };
+
+  // Streams that move at most 5 bytes at a time, as hosts may.
+  bool save(instance const &i, std::string &to)
+  {
+    clap_ostream_t const s = { &to, [](clap_ostream_t const *o, void const *data, uint64_t n) {
+                                n = std::min<uint64_t>(n, 5);
+                                static_cast<std::string *>(o->ctx)->append(static_cast<char const *>(data), n);
+                                return int64_t(n);
+                              } };
+    return i.state->save(i.plugin, &s);
+  }
+  bool load(instance const &i, std::string from)
+  {
+    clap_istream_t const s = { &from, [](clap_istream_t const *in, void *data, uint64_t n) {
+                                auto &rest = *static_cast<std::string *>(in->ctx);
+                                n = std::min<uint64_t>({ n, 5, rest.size() });
+                                std::memcpy(data, rest.data(), n);
+                                rest.erase(0, n);
+                                return int64_t(n);
+                              } };
+    return i.state->load(i.plugin, &s);
+  }
+
   void const *extension(clap_host_t const *, char const *id)
   {
+    if(!std::strcmp(id, CLAP_EXT_STATE)) return &host_state;
     return std::strcmp(id, CLAP_EXT_TIMER_SUPPORT) ? nullptr : &timer_support;
   }
   void nothing(clap_host_t const *) {}
@@ -74,6 +104,7 @@ namespace
     check(i.plugin && i.plugin->init(i.plugin), "create");
     i.gui = static_cast<clap_plugin_gui_t const *>(i.plugin->get_extension(i.plugin, CLAP_EXT_GUI));
     i.ticks = static_cast<clap_plugin_timer_support_t const *>(i.plugin->get_extension(i.plugin, CLAP_EXT_TIMER_SUPPORT));
+    i.state = static_cast<clap_plugin_state_t const *>(i.plugin->get_extension(i.plugin, CLAP_EXT_STATE));
   }
   bool open(instance &i)
   {
@@ -152,7 +183,7 @@ int main(int argc, char **argv)
     instance a, b;
     create(a, factory);
     create(b, factory);
-    bool const ok = a.gui && b.gui && open(a) && open(b);
+    bool const ok = a.gui && b.gui && a.state && b.state && open(a) && open(b);
     check(ok, "two windows open");
     if(!ok) return 1;
     run({ &a, &b }, 600);
@@ -167,6 +198,17 @@ int main(int argc, char **argv)
     run({ &a, &b }, 400);
     check(!a0.empty() && knob(a) != a0, "the knob follows a drag");
     check(!b0.empty() && knob(b) == b0, "the other instance does not");
+
+    // Cloning.
+    check(a.dirty > 0 && b.dirty == 0, "only the changed instance reports unsaved changes");
+    std::string saved, again;
+    check(save(a, saved), "save");
+    check(!load(b, saved.substr(0, saved.size() - 1)) && !load(b, "") && !load(b, "x" + saved), "damaged state is refused");
+    run({ &a, &b }, 100);
+    check(knob(b) == b0, "and changes nothing");
+    check(load(b, saved) && save(b, again) && saved == again, "state survives load and save");
+    run({ &a, &b }, 100);
+    check(knob(b) == knob(a), "the clone shows the same knob");
 
     check(a.gui->set_size(a.plugin, 640, 480), "resize");
     XResizeWindow(display, a.parent, 640, 480);
