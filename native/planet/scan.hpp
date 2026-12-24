@@ -16,6 +16,10 @@
 
 namespace planet
 {
+  // Saved with projects. Raise it when the same settings start to sound
+  // different.
+  constexpr std::uint32_t scanner_version = 1;
+
   constexpr int rows = 64;
   constexpr int points = 2048;
   // Octave o keeps harmonics up to top_harmonic >> o.

@@ -7,8 +7,8 @@
 // from any thread. Nothing here allocates or locks.
 #pragma once
 
-#include "planet/params.hpp"
 #include "planet/scan.hpp"
+#include "planet/values.hpp"
 
 #include <algorithm>
 #include <atomic>
@@ -21,19 +21,6 @@ namespace planet
   constexpr float bend_range = 2.0f; // semitones
   constexpr float steal_fade = 0.003f; // seconds
   constexpr float bank_fade = 0.02f;
-
-  // The nearest allowed value of parameter i. x must be finite.
-  inline float allowed(int i, float x)
-  {
-    param_info const &p = param_table[i];
-    if(p.shape == scale::steps) x = std::round(x);
-    if(p.shape == scale::wrap && (x < p.low || x > p.high))
-    {
-      float const span = p.high - p.low;
-      x -= span * std::floor((x - p.low) / span);
-    }
-    return std::clamp(x, p.low, p.high);
-  }
 
   struct voice
   {

@@ -33,6 +33,7 @@ namespace planet
     }
   };
 
+  constexpr std::uint32_t mars_id = 1; // saved with projects; never reuse a number
   constexpr int mars_rows = 4096, mars_cols = 7680;
 
   // The crop written by scripts/fetch-map: 24S-8N, 270-330E.

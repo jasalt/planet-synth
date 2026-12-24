@@ -204,6 +204,14 @@ int main(int argc, char **argv)
     check(!load(b, saved.substr(0, saved.size() - 1)) && !load(b, "") && !load(b, "x" + saved), "damaged state is refused");
     run({ &a, &b }, 100);
     check(knob(b) == b0, "and changes nothing");
+    // Format 1 had no map ID and scanner version after the 12-byte header.
+    std::string old = saved, moved = saved;
+    old[4] = 1;
+    old.erase(12, 8);
+    moved[12] = 99;
+    check(!load(b, moved), "state for another map is refused");
+    check(load(b, old) && save(b, again) && saved == again, "format 1 still loads");
+    again.clear();
     check(load(b, saved) && save(b, again) && saved == again, "state survives load and save");
     run({ &a, &b }, 100);
     check(knob(b) == knob(a), "the clone shows the same knob");

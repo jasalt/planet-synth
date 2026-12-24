@@ -1,5 +1,5 @@
 // CLAP wrapper around the shared engine. No ClojureNative at runtime.
-// Adapted from jank-synth 91e4163. It has no CLAP parameters yet.
+// Adapted from jank-synth 91e4163.
 #include "planet/engine.hpp"
 #include "planet/ui.hpp"
 #include "planet/window.hpp"
@@ -33,7 +33,33 @@ namespace
     clap_host_timer_support_t const *timers{};
     clap_id timer{ CLAP_INVALID_ID };
     clap_host_state_t const *host_state{};
+    clap_host_params_t const *host_params{};
     std::array<float, planet::param_count> known{}; // as last seen by the host
+
+    // Hosts know parameters by their permanent IDs. -1 if there is none.
+    static int index_of(clap_id id)
+    {
+      for(int i = 0; i < planet::param_count; ++i)
+        if(planet::param_table[i].id == id) return i;
+      return -1;
+    }
+    // The host's value of a parameter is its real value, or the knob position
+    // for logarithmic ones, so that short times and small widths are easy to
+    // set and automate.
+    static double to_host(int i, double v)
+    {
+      auto const &p = planet::param_table[i];
+      return p.shape == planet::scale::log ? planet::knob_position(p, v) : v;
+    }
+    static double from_host(int i, double x)
+    {
+      auto const &p = planet::param_table[i];
+      return p.shape == planet::scale::log ? planet::knob_value(p, x) : x;
+    }
+    void set(int i, double x)
+    {
+      if(i >= 0 && std::isfinite(x)) synth.set(i, float(from_host(i, x)));
+    }
 
     void close_window()
     {
@@ -75,6 +101,12 @@ namespace
         }
         case CLAP_EVENT_NOTE_OFF:
         case CLAP_EVENT_NOTE_CHOKE: note_off(reinterpret_cast<clap_event_note_t const *>(h)->key); break;
+        case CLAP_EVENT_PARAM_VALUE:
+        {
+          auto const *e = reinterpret_cast<clap_event_param_value_t const *>(h);
+          set(index_of(e->param_id), e->value);
+          break;
+        }
         case CLAP_EVENT_MIDI: midi(reinterpret_cast<clap_event_midi_t const *>(h)->data); break;
         default: break;
       }
@@ -207,12 +239,71 @@ namespace
                                   g_size, g_can_resize, g_hints, g_adjust, g_set_size,
                                   g_parent, g_transient, g_title, g_show, g_hide };
 
-  // Saved state, little-endian: "PLNT", format version, entry count, then an ID
-  // and a float per parameter.
+  // ---- parameters ----
+  uint32_t v_count(clap_plugin_t const *) { return planet::param_count; }
+  bool v_info(clap_plugin_t const *, uint32_t index, clap_param_info_t *out)
+  {
+    if(index >= planet::param_count) return false;
+    auto const &p = planet::param_table[index];
+    *out = {};
+    out->id = p.id;
+    out->flags = CLAP_PARAM_IS_AUTOMATABLE;
+    if(p.shape == planet::scale::wrap) out->flags |= CLAP_PARAM_IS_PERIODIC;
+    if(p.shape == planet::scale::steps) out->flags |= CLAP_PARAM_IS_STEPPED | CLAP_PARAM_IS_ENUM;
+    std::snprintf(out->name, sizeof out->name, "%s", p.name);
+    std::snprintf(out->module, sizeof out->module, "%s", p.group);
+    out->min_value = plugin::to_host(int(index), p.low);
+    out->max_value = plugin::to_host(int(index), p.high);
+    out->default_value = plugin::to_host(int(index), p.initial);
+    return true;
+  }
+  bool v_value(clap_plugin_t const *c, clap_id id, double *out)
+  {
+    int const i = plugin::index_of(id);
+    if(i < 0) return false;
+    *out = plugin::to_host(i, self(c).synth.get(i));
+    return true;
+  }
+  bool v_to_text(clap_plugin_t const *, clap_id id, double x, char *out, uint32_t size)
+  {
+    int const i = plugin::index_of(id);
+    if(i < 0 || !std::isfinite(x) || !size) return false;
+    planet::value_text(planet::param_table[i], plugin::from_host(i, x), out, size);
+    return true;
+  }
+  bool v_from_text(clap_plugin_t const *, clap_id id, char const *text, double *out)
+  {
+    int const i = plugin::index_of(id);
+    double v = 0;
+    if(i < 0 || !planet::text_value(planet::param_table[i], text, v)) return false;
+    *out = plugin::to_host(i, planet::allowed(i, float(v)));
+    return true;
+  }
+  void v_flush(clap_plugin_t const *c, clap_input_events_t const *in, clap_output_events_t const *)
+  {
+    for(uint32_t i = 0, n = in ? in->size(in) : 0; i < n; ++i) self(c).event(in->get(in, i));
+  }
+  clap_plugin_params_t const params = { v_count, v_info, v_value, v_to_text, v_from_text, v_flush };
+
+  // An offline render waits for every wavetable, so it is repeatable.
+  bool r_hard(clap_plugin_t const *) { return false; }
+  bool r_set(clap_plugin_t const *c, clap_plugin_render_mode mode)
+  {
+    self(c).flying.offline = mode == CLAP_RENDER_OFFLINE;
+    return true;
+  }
+  clap_plugin_render_t const rendering = { r_hard, r_set };
+
+  // Saved state, little-endian: "PLNT", format version, entry count; map ID and
+  // scanner version (not in format 1); then an ID and a float per parameter.
   struct state_header
   {
     char magic[4];
     uint32_t version, count;
+  };
+  struct state_source
+  {
+    uint32_t map, scanner;
   };
   struct state_entry
   {
@@ -257,8 +348,9 @@ namespace
   {
     auto &p = self(c);
     auto const v = values(p);
-    state_header const h{ { 'P', 'L', 'N', 'T' }, 1, planet::param_count };
-    if(!write_all(s, &h, sizeof h)) return false;
+    state_header const h{ { 'P', 'L', 'N', 'T' }, 2, planet::param_count };
+    state_source const from{ planet::mars_id, planet::scanner_version };
+    if(!write_all(s, &h, sizeof h) || !write_all(s, &from, sizeof from)) return false;
     for(int k = 0; k < planet::param_count; ++k)
     {
       state_entry const e{ planet::param_table[k].id, v[std::size_t(k)] };
@@ -267,12 +359,17 @@ namespace
     p.known = v;
     return true;
   }
-  // Changes nothing unless all of the state is readable. Skips unknown IDs.
+  // Changes nothing unless all of the state is readable. Skips unknown IDs and
+  // refuses other maps, where the coordinates mean other places. There is only
+  // one scanner version so far.
   bool s_load(clap_plugin_t const *c, clap_istream_t const *s)
   {
     auto &p = self(c);
     state_header h{};
-    if(!read_all(s, &h, sizeof h) || std::memcmp(h.magic, "PLNT", 4) || h.version != 1 || h.count > 1000) return false;
+    if(!read_all(s, &h, sizeof h) || std::memcmp(h.magic, "PLNT", 4) || h.version < 1 || h.version > 2 || h.count > 1000) return false;
+    state_source from{ planet::mars_id, 1 };
+    if(h.version >= 2 && !read_all(s, &from, sizeof from)) return false;
+    if(from.map != planet::mars_id) return false;
     auto v = values(p);
     for(uint32_t i = 0; i < h.count; ++i)
     {
@@ -283,6 +380,7 @@ namespace
     }
     for(int i = 0; i < planet::param_count; ++i) p.synth.set(i, v[std::size_t(i)]);
     p.known = v;
+    if(p.host_params) p.host_params->rescan(p.host, CLAP_PARAM_RESCAN_VALUES);
     return true;
   }
   clap_plugin_state_t const state = { s_save, s_load };
@@ -307,6 +405,7 @@ namespace
     auto &p = self(c);
     p.timers = static_cast<clap_host_timer_support_t const *>(p.host->get_extension(p.host, CLAP_EXT_TIMER_SUPPORT));
     p.host_state = static_cast<clap_host_state_t const *>(p.host->get_extension(p.host, CLAP_EXT_STATE));
+    p.host_params = static_cast<clap_host_params_t const *>(p.host->get_extension(p.host, CLAP_EXT_PARAMS));
     p.known = values(p);
     return true;
   }
@@ -335,6 +434,8 @@ namespace
     if(!std::strcmp(id, CLAP_EXT_GUI)) return &gui;
     if(!std::strcmp(id, CLAP_EXT_TIMER_SUPPORT)) return &timer_support;
     if(!std::strcmp(id, CLAP_EXT_STATE)) return &state;
+    if(!std::strcmp(id, CLAP_EXT_PARAMS)) return &params;
+    if(!std::strcmp(id, CLAP_EXT_RENDER)) return &rendering;
     return nullptr;
   }
   void p_main_thread(clap_plugin_t const *) {}

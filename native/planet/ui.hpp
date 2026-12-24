@@ -78,16 +78,6 @@ namespace planet
     return clicked;
   }
 
-  // Knob position 0..1 of a value, and back.
-  inline float knob_position(param_info const &p, float v)
-  {
-    return p.shape == scale::log ? std::log(v / p.low) / std::log(p.high / p.low) : (v - p.low) / (p.high - p.low);
-  }
-  inline float knob_value(param_info const &p, float x)
-  {
-    return p.shape == scale::log ? p.low * std::pow(p.high / p.low, x) : p.low + (p.high - p.low) * x;
-  }
-
   // The control of parameter i, centred in a cell of width `cell`.
   constexpr float knob_radius = 20;
   inline float cell_width(int i) { return std::max(68.0f, ImGui::CalcTextSize(param_table[i].name).x + 12); }
@@ -106,13 +96,11 @@ namespace planet
       return;
     }
     char text[32];
-    bool const ms = p.unit[0] == 's' && v < 1;
-    std::snprintf(text, sizeof text, "%.*f%s%s", ms ? 0 : *p.unit ? 1 : 2, ms ? v * 1000 : v, *p.unit == 's' ? " " : "",
-                  ms ? "ms" : p.unit);
-    float x = knob_position(p, v);
-    float const initial = knob_position(p, p.initial);
+    value_text(p, v, text, sizeof text);
+    float x = float(knob_position(p, v));
+    float const initial = float(knob_position(p, p.initial));
     if(knob(p.name, x, 0, 1, initial, knob_radius, text, p.shape == scale::wrap))
-      m.synth.set(i, x == initial ? p.initial : knob_value(p, x));
+      m.synth.set(i, x == initial ? p.initial : float(knob_value(p, x)));
   }
 
   // Drag the land: down flies forward, right flies left.

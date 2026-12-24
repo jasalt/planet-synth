@@ -1,0 +1,18 @@
+#!/usr/bin/env bash
+# Run clap-validator on target/planet-synth.clap. The first run downloads and
+# builds it with the system's cargo. Run inside `nix develop`, after build-clap.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+source scripts/env.sh
+version=0.4.1
+dir=target/tools/clap-validator
+tool=$dir/target/release/clap-validator
+if [[ ! -x $tool || $(cat "$dir.version" 2>/dev/null) != "$version" ]]; then
+  rm -rf "$dir"
+  git -c advice.detachedHead=false clone -q --depth 1 --branch "$version" https://github.com/free-audio/clap-validator "$dir"
+  cargo build --release --manifest-path "$dir/Cargo.toml"
+  echo "$version" >"$dir.version"
+fi
+# The plugin has no RUNPATH, so libstdc++ must be found too.
+export LD_LIBRARY_PATH=$LD_LIBRARY_PATH:$(dirname "$(clang++ -print-file-name=libstdc++.so.6)")
+"$tool" validate --only-failed target/planet-synth.clap
