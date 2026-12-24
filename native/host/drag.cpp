@@ -1,0 +1,38 @@
+// See drag.hpp. In the library because Xlib's macros (None, Status) would
+// break later JIT compiles.
+#include "host/drag.hpp"
+
+#include <X11/Xlib.h>
+#include <unistd.h>
+
+namespace planet::test
+{
+  bool drag(std::uintptr_t target, int x, int y0, int y1)
+  {
+    Display *d = XOpenDisplay(nullptr);
+    if(!d) return false;
+    auto send = [&](int type, int y, unsigned state) {
+      XEvent e{};
+      e.type = type;
+      if(type == MotionNotify)
+      {
+        e.xmotion.window = target; e.xmotion.root = DefaultRootWindow(d);
+        e.xmotion.x = x; e.xmotion.y = y; e.xmotion.state = state; e.xmotion.same_screen = True;
+      }
+      else
+      {
+        e.xbutton.window = target; e.xbutton.root = DefaultRootWindow(d);
+        e.xbutton.x = x; e.xbutton.y = y; e.xbutton.button = Button1; e.xbutton.state = state; e.xbutton.same_screen = True;
+      }
+      XSendEvent(d, target, False, NoEventMask, &e);
+      XFlush(d);
+      usleep(40000);
+    };
+    send(MotionNotify, y0, 0);
+    send(ButtonPress, y0, 0);
+    for(int i = 1; i <= 5; ++i) send(MotionNotify, y0 + (y1 - y0) * i / 5, Button1Mask);
+    send(ButtonRelease, y1, Button1Mask);
+    XCloseDisplay(d);
+    return true;
+  }
+}

@@ -1,0 +1,36 @@
+(ns planet.ui
+  "The window (native/planet/ui.hpp).
+
+     (ui/open!)
+     (ui/live-ui! \"ImGui::Begin(\\\"hi\\\"); ImGui::End();\")  ; replace while open
+     (ui/reset-ui!)"
+  (:require [planet.audio :as audio])
+  (:include "host/live.hpp" "planet/ui.hpp"))
+
+(defn open?  [] (cpp/planet.live.window_open))
+(defn open! []
+  (when-not (cpp/planet.live.open_window)
+    (throw (ex-info (str (cpp/planet.live.error)) {})))
+  (str (cpp/planet.live.window_renderer)))
+(defn close! [] (cpp/planet.live.close_window) nil)
+(defn frames [] (cpp/planet.live.window_frames))
+
+(defn screenshot!
+  "Save the window as a BMP file."
+  [path]
+  (when-not (cpp/planet.live.screenshot path)
+    (throw (ex-info (str "no screenshot: " path) {})))
+  path)
+
+(defn live-ui!
+  "Compile a new drawing function and switch to it at the next frame. body is
+   C++ with w (planet::window&) and synth (planet::engine&) in scope."
+  [body]
+  (let [n (audio/next-version!)]
+    (audio/compile-cpp!
+     (str "#include \"host/live.hpp\"\n#include \"planet/ui.hpp\"\n"
+          "namespace planet::" n " {\n"
+          "  inline void code(window &w, engine &synth) {\n(void)w; (void)synth;\n" body "\n  }\n"
+          "  static bool set = (live::ui_code.store(&code), true);\n}"))))
+
+(defn reset-ui! [] (live-ui! "draw_ui(w, synth);"))

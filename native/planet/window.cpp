@@ -1,0 +1,214 @@
+// See window.hpp.
+#define PUGL_STATIC
+#include "planet/window.hpp"
+
+#include "planet/engine.hpp"
+
+#include <backends/imgui_impl_opengl3.h>
+#include <imgui.h>
+#include <pugl/gl.h>
+#include <pugl/pugl.h>
+
+#include <GL/gl.h>
+
+#include <algorithm>
+#include <cstdio>
+
+namespace planet
+{
+  namespace
+  {
+    PuglStatus on_event(PuglView *view, PuglEvent const *event)
+    {
+      static_cast<window *>(puglGetHandle(view))->handle(event);
+      return PUGL_SUCCESS;
+    }
+  }
+
+  bool window::open(char const *title, int w, int h, std::uintptr_t parent)
+  {
+    if(view) return true;
+    closing = false;
+    world = puglNewWorld(parent ? PUGL_MODULE : PUGL_PROGRAM, 0);
+    if(!world)
+    {
+      message = "can't connect to the X server";
+      return false;
+    }
+    puglSetWorldString(world, PUGL_CLASS_NAME, "planet-synth");
+    view = puglNewView(world);
+    puglSetHandle(view, this);
+    puglSetBackend(view, puglGlBackend());
+    puglSetEventFunc(view, &on_event);
+    puglSetViewString(view, PUGL_WINDOW_TITLE, title);
+    puglSetSizeHint(view, PUGL_DEFAULT_SIZE, PuglSpan(w), PuglSpan(h));
+    puglSetSizeHint(view, PUGL_MIN_SIZE, 320, 200);
+    puglSetViewHint(view, PUGL_RESIZABLE, 1);
+    puglSetViewHint(view, PUGL_CONTEXT_VERSION_MAJOR, 3);
+    puglSetViewHint(view, PUGL_CONTEXT_VERSION_MINOR, 3);
+    puglSetViewHint(view, PUGL_CONTEXT_PROFILE, PUGL_OPENGL_CORE_PROFILE);
+    puglSetViewHint(view, PUGL_DOUBLE_BUFFER, 1);
+    // Waiting for vsync would block a plugin host's main thread, and stalls
+    // hidden windows under XWayland. The caller paces frames instead.
+    puglSetViewHint(view, PUGL_SWAP_INTERVAL, 0);
+    puglSetViewHint(view, PUGL_IGNORE_KEY_REPEAT, 1);
+    if(parent) puglSetParentWindow(view, parent);
+    width = w;
+    height = h;
+    if(PuglStatus const s = puglRealize(view); s != PUGL_SUCCESS || !gui)
+    {
+      message = s != PUGL_SUCCESS ? puglStrerror(s) : "can't start OpenGL";
+      close();
+      return false;
+    }
+    message = "";
+    return true;
+  }
+
+  void window::show()
+  {
+    if(view) puglShow(view, puglGetParentWindow(view) ? PUGL_SHOW_PASSIVE : PUGL_SHOW_RAISE);
+  }
+  void window::hide()
+  {
+    if(view) puglHide(view);
+  }
+  void window::resize(int w, int h)
+  {
+    if(view) puglSetSize(view, unsigned(w), unsigned(h));
+  }
+  void window::close()
+  {
+    if(view) puglFreeView(view); // sends PUGL_UNREALIZE
+    if(world) puglFreeWorld(world);
+    view = nullptr;
+    world = nullptr;
+  }
+  void window::update(double timeout)
+  {
+    if(world) puglUpdate(world, timeout);
+  }
+  std::uintptr_t window::native() const { return view ? puglGetNativeView(view) : 0; }
+
+  void window::handle(void const *pugl_event)
+  {
+    auto const &e = *static_cast<PuglEvent const *>(pugl_event);
+    if(e.type == PUGL_REALIZE)
+    {
+      gui = ImGui::CreateContext();
+      ImGui::SetCurrentContext(gui);
+      ImGui::GetIO().IniFilename = nullptr;
+      ImGui::GetIO().LogFilename = nullptr;
+      if(!ImGui_ImplOpenGL3_Init())
+      {
+        ImGui::DestroyContext(gui);
+        gui = nullptr;
+        return;
+      }
+      std::snprintf(renderer, sizeof renderer, "%s, OpenGL %s",
+                    reinterpret_cast<char const *>(glGetString(GL_RENDERER)),
+                    reinterpret_cast<char const *>(glGetString(GL_VERSION)));
+      return;
+    }
+    if(!gui) return;
+    // Several windows can share this thread, each with its own context.
+    ImGui::SetCurrentContext(gui);
+    ImGuiIO &io = ImGui::GetIO();
+    auto pointer = [&](double x, double y) { io.AddMousePosEvent(float(x), float(y)); };
+    switch(e.type)
+    {
+      case PUGL_UNREALIZE:
+        if(texture) glDeleteTextures(1, &texture);
+        texture = 0;
+        texture_columns = texture_rows = 0;
+        ImGui_ImplOpenGL3_Shutdown();
+        ImGui::DestroyContext(gui);
+        gui = nullptr;
+        break;
+      case PUGL_CONFIGURE:
+        width = e.configure.width;
+        height = e.configure.height;
+        break;
+      case PUGL_UPDATE: puglPostRedisplay(view); break;
+      case PUGL_EXPOSE: draw(); break;
+      case PUGL_CLOSE: closing = true; break;
+      case PUGL_FOCUS_IN: io.AddFocusEvent(true); break;
+      case PUGL_FOCUS_OUT: io.AddFocusEvent(false); break;
+      case PUGL_MOTION: pointer(e.motion.x, e.motion.y); break;
+      case PUGL_POINTER_OUT:
+        // A drag keeps going outside the window.
+        if(!io.MouseDown[0]) io.AddMousePosEvent(-FLT_MAX, -FLT_MAX);
+        break;
+      case PUGL_BUTTON_PRESS:
+      case PUGL_BUTTON_RELEASE:
+        pointer(e.button.x, e.button.y);
+        // Pugl and ImGui both number buttons left, right, middle.
+        if(e.button.button < 3) io.AddMouseButtonEvent(int(e.button.button), e.type == PUGL_BUTTON_PRESS);
+        break;
+      case PUGL_SCROLL:
+        pointer(e.scroll.x, e.scroll.y);
+        io.AddMouseWheelEvent(float(e.scroll.dx), float(e.scroll.dy));
+        break;
+      default: break;
+    }
+    switch(e.type)
+    {
+      case PUGL_MOTION:
+      case PUGL_BUTTON_PRESS:
+      case PUGL_BUTTON_RELEASE:
+      case PUGL_SCROLL:
+      {
+        PuglMods const m = e.type == PUGL_MOTION ? e.motion.state : e.type == PUGL_SCROLL ? e.scroll.state : e.button.state;
+        io.AddKeyEvent(ImGuiMod_Shift, m & PUGL_MOD_SHIFT);
+        io.AddKeyEvent(ImGuiMod_Ctrl, m & PUGL_MOD_CTRL);
+        break;
+      }
+      default: break;
+    }
+  }
+
+  void window::draw()
+  {
+    ImGuiIO &io = ImGui::GetIO();
+    double const now = puglGetTime(world);
+    io.DisplaySize = ImVec2(float(width), float(height));
+    io.DeltaTime = float(std::clamp(now - last, 0.0001, 0.25));
+    last = now;
+    ImGui_ImplOpenGL3_NewFrame();
+    ImGui::NewFrame();
+    if(draw_fn const f = code.load(std::memory_order_acquire)) f(*this, synth);
+    ImGui::Render();
+    glViewport(0, 0, width, height);
+    glClearColor(0.04f, 0.03f, 0.03f, 1);
+    glClear(GL_COLOR_BUFFER_BIT);
+    ImGui_ImplOpenGL3_RenderDrawData(ImGui::GetDrawData());
+    if(capture)
+    {
+      captured.resize(std::size_t(width) * height * 3);
+      glPixelStorei(GL_PACK_ALIGNMENT, 1);
+      glReadPixels(0, 0, width, height, GL_RGB, GL_UNSIGNED_BYTE, captured.data());
+      capture = false;
+    }
+    ++frames;
+  }
+
+  void window::image(std::uint32_t const *pixels, int columns, int rows, float w, float h)
+  {
+    if(!texture) glGenTextures(1, &texture);
+    glBindTexture(GL_TEXTURE_2D, texture);
+    glPixelStorei(GL_UNPACK_ALIGNMENT, 4);
+    glPixelStorei(GL_UNPACK_ROW_LENGTH, 0);
+    if(columns != texture_columns || rows != texture_rows)
+    {
+      glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
+      glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
+      glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, 0x812F); // CLAMP_TO_EDGE
+      glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, 0x812F);
+      glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, columns, rows, 0, GL_RGBA, GL_UNSIGNED_BYTE, pixels);
+      texture_columns = columns;
+      texture_rows = rows;
+    }
+    else glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, columns, rows, GL_RGBA, GL_UNSIGNED_BYTE, pixels);
+    ImGui::Image(ImTextureRef(ImTextureID(texture)), ImVec2(w, h));
+  }
+}

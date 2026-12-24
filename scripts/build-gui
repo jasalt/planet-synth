@@ -1,0 +1,22 @@
+# Sourced by env.sh and build-clap with root set. Builds target/libgui.a when
+# missing or outdated and sets gui_flags.
+gui_flags=(-I "$IMGUI_SRC" -I "$PUGL_SRC/include")
+gui_stamp="$IMGUI_SRC $PUGL_SRC $(cksum <"$root/scripts/build-gui")"
+if [[ ! -f $root/target/libgui.a || $(cat "$root/target/libgui.stamp" 2>/dev/null) != "$gui_stamp" ]]; then
+  echo "building $root/target/libgui.a" >&2
+  (
+    set -e
+    rm -rf "$root/target/gui" && mkdir -p "$root/target/gui" && cd "$root/target/gui"
+    flags=(-O2 -fPIC -mtls-dialect=gnu "${gui_flags[@]}" $(pkg-config --cflags gl x11))
+    for f in common internal x11 x11_gl; do
+      clang -std=c11 -D_POSIX_C_SOURCE=200809L -DPUGL_STATIC -DUSE_XCURSOR=0 -DUSE_XRANDR=0 -DUSE_XSYNC=0 \
+        "${flags[@]}" -c "$PUGL_SRC/src/$f.c" -o "pugl_$f.o" &
+    done
+    for f in imgui imgui_draw imgui_tables imgui_widgets backends/imgui_impl_opengl3; do
+      clang++ -std=c++20 "${flags[@]}" -c "$IMGUI_SRC/$f.cpp" -o "$(basename "$f").o" &
+    done
+    for j in $(jobs -p); do wait "$j"; done
+    ar rcs ../libgui.a.tmp ./*.o && mv -f ../libgui.a.tmp ../libgui.a
+  ) || { echo "build-gui failed" >&2; exit 1; }
+  echo "$gui_stamp" >"$root/target/libgui.stamp"
+fi

@@ -28,11 +28,18 @@
           pkgs.gcc
           pkgs.clap       # plugin API headers
           pkgs.patchelf
+          pkgs.libGL      # window: Pugl and ImGui are built from source
+          pkgs.libx11
           pkgs.pkg-config
           pkgs.python3    # scripts/fetch-map
         ];
 
         PLANET_NIX_ENV = "1";
+        IMGUI_SRC = "${pkgs.imgui.src}";
+        PUGL_SRC = "${pkgs.pugl.src}";
+        # GL driver for the standalone. The host's Mesa may need the same
+        # libLLVM soname as jank's JIT; this one uses another LLVM version.
+        PLANET_MESA = "${pkgs.mesa}";
         JANK = "${jankPkg}/bin/jank";
         # Host ALSA config (Fedora: /etc/alsa/conf.d/*pipewire*) routes the
         # default device to PipeWire; Nix's alsa-lib looks for the plugin in

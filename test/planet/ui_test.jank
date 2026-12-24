@@ -1,0 +1,43 @@
+(ns planet.ui-test
+  "Opens the real window (needs a display): knob, picture, live code and reopen."
+  (:require [planet.core :as planet]
+            [planet.ui :as ui])
+  (:include "host/live.hpp" "host/drag.hpp" "unistd.h"))
+
+(defn- sleep-ms [ms] (cpp/usleep (cpp/cast cpp/int (* 1000 ms))))
+(defn- morph [] (cpp/.get (cpp/planet.live.synth) (cpp/int 5)))
+(defn- drag! [x y0 y1]
+  (cpp/planet.test.drag (cpp/planet.live.window_id) (cpp/cast cpp/int x) (cpp/cast cpp/int y0) (cpp/cast cpp/int y1)))
+
+(defn -main [& _]
+  (let [bad (atom 0)
+        check (fn [label ok] (when-not ok (swap! bad inc) (println "FAILED:" label)))]
+    (println "renderer:" (ui/open!))
+    (sleep-ms 500)
+    (check (str "draws frames: " (ui/frames)) (> (ui/frames) 10))
+    (ui/screenshot! "target/ui-1.bmp")
+    (sleep-ms 200)
+    (ui/screenshot! "target/ui-2.bmp")
+    (check "the picture moves" (not= (slurp "target/ui-1.bmp") (slurp "target/ui-2.bmp")))
+    ;; A new UI, with the knob at a known place, while the window is open.
+    (ui/live-ui! "ImGui::SetNextWindowPos(ImVec2(0, 0));
+                  ImGui::Begin(\"live\", nullptr, ImGuiWindowFlags_NoDecoration);
+                  ImGui::SetCursorScreenPos(ImVec2(100, 100));
+                  float v = synth.get(morph);
+                  if(knob(\"Live\", v, 0, 1, 0, 40)) synth.set(morph, v);
+                  ImGui::End();")
+    (sleep-ms 200)
+    (check "events sent" (drag! 140 140 65))
+    (sleep-ms 100)
+    (check (str "dragging the knob 75 px sets Morph to half: " (morph)) (< 0.45 (morph) 0.55))
+    (ui/screenshot! "target/ui-3.bmp")
+    (dotimes [_ 3]
+      (ui/close!)
+      (check "closed" (not (ui/open?)))
+      (ui/open!)
+      (sleep-ms 150)
+      (check "reopened and drawing" (and (ui/open?) (> (ui/frames) 2))))
+    (ui/reset-ui!)
+    (sleep-ms 100)
+    (ui/close!)
+    (if (zero? @bad) (println "window knob, picture, live code and reopen passed") (cpp/exit 1))))

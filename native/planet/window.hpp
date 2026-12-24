@@ -1,0 +1,70 @@
+// A window with its own OpenGL and Dear ImGui context: top-level in the
+// standalone app, or embedded in a plugin host's window. All calls belong to
+// one thread per window.
+#pragma once
+
+#include <atomic>
+#include <cstdint>
+#include <vector>
+
+struct ImGuiContext;
+struct PuglWorldImpl;
+struct PuglViewImpl;
+
+namespace planet
+{
+  struct engine;
+  struct window;
+
+  // Draws one frame with ImGui calls. The current ImGui context, display size
+  // and OpenGL context are set up already.
+  using draw_fn = void (*)(window &w, engine &synth);
+
+  struct window
+  {
+    window(engine &synth, std::atomic<draw_fn> const &code) : synth(synth), code(code) {}
+    ~window() { close(); }
+    window(window const &) = delete;
+
+    // parent: X11 window to embed in, or 0 for a top-level window.
+    bool open(char const *title, int width, int height, std::uintptr_t parent = 0);
+    void show();
+    void hide();
+    void close();
+    void resize(int width, int height);
+    // Handles events for up to `timeout` seconds, then draws a frame if visible.
+    void update(double timeout);
+
+    bool is_open() const { return view != nullptr; }
+    bool wants_close() const { return closing; }
+    std::uintptr_t native() const;
+    char const *error() const { return message; }
+
+    // Inside draw_fn: shows RGBA pixels (0xAABBGGRR), unfiltered, scaled to
+    // width x height.
+    void image(std::uint32_t const *pixels, int columns, int rows, float width, float height);
+
+    int width{ 0 }, height{ 0 };
+    long frames{ 0 };
+    // When set, the next frame is copied to `captured` (RGB, bottom row first).
+    bool capture{ false };
+    std::vector<std::uint8_t> captured;
+    char renderer[128]{};
+
+    void handle(void const *pugl_event); // from Pugl
+
+  private:
+    void draw();
+
+    engine &synth;
+    std::atomic<draw_fn> const &code;
+    PuglWorldImpl *world{ nullptr };
+    PuglViewImpl *view{ nullptr };
+    ImGuiContext *gui{ nullptr };
+    unsigned texture{ 0 };
+    int texture_columns{ 0 }, texture_rows{ 0 };
+    double last{ 0 };
+    bool closing{ false };
+    char const *message{ "" };
+  };
+}

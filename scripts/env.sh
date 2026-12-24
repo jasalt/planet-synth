@@ -9,19 +9,25 @@ fi
 root=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
 mkdir -p "$root/target"
 
+# target/libgui.a: Pugl (X11 and OpenGL only) and Dear ImGui, for both
+# libplanet.so and the plugin.
+source "$root/scripts/build-gui"
+
 # target/libplanet.so: everything that owns state or threads. It is a shared
 # library so that code compiled at the REPL sees the same state as the app.
 lib=$root/target/libplanet.so
-if [[ ! -f $lib || -n $(find "$root/native" "$root/scripts/env.sh" -newer "$lib" -type f -not -path '*/clap/*' | head -1) ]]; then
+if [[ ! -f $lib || -n $(find "$root/native" "$root/scripts/env.sh" "$root/target/libgui.a" -newer "$lib" -type f -not -path '*/clap/*' | head -1) ]]; then
   echo "building $lib" >&2
-  ${CXX:-clang++} -std=c++20 -O2 -Wall -Wextra -fPIC -shared -I "$root/native" \
-    "$root"/native/host/*.cpp \
-    $(pkg-config --cflags --libs portaudio-2.0 alsa) -o "$lib.tmp" || exit 1
+  ${CXX:-clang++} -std=c++20 -O2 -Wall -Wextra -fPIC -shared -I "$root/native" "${gui_flags[@]}" \
+    "$root"/native/host/*.cpp "$root"/native/planet/*.cpp \
+    -Wl,--whole-archive "$root/target/libgui.a" -Wl,--no-whole-archive \
+    $(pkg-config --cflags --libs portaudio-2.0 alsa gl x11) -ldl -o "$lib.tmp" || exit 1
   mv -f "$lib.tmp" "$lib"
 fi
 
 # -O2: jank's JIT defaults to -O0, which made an FFT about 9 times slower for
 # the same compile time.
-jank_flags=(-O2 -I "$root/native" -I "$root/test" -L "$root/target" -lplanet)
+jank_flags=(-O2 -I "$root/native" -I "$root/test" "${gui_flags[@]}" -L "$root/target" -lplanet)
 module_path=$root/src:$root/test
-export LD_LIBRARY_PATH=$root/target${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}
+export LIBGL_DRIVERS_PATH=$PLANET_MESA/lib/dri
+export LD_LIBRARY_PATH=$root/target:$PLANET_MESA/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}
