@@ -1,0 +1,7 @@
+{
+  "database": "dolt",
+  "backend": "dolt",
+  "dolt_mode": "embedded",
+  "dolt_database": "planet_synth",
+  "project_id": "dff5943f-b632-458f-8ba3-da8f2e2bf91e"
+}
