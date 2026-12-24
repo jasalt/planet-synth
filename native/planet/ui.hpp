@@ -5,6 +5,7 @@
 #include "planet/window.hpp"
 
 #include <imgui.h>
+#include "planet/earth_ui.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -100,6 +101,16 @@ namespace planet
     ImGui::SetCursorScreenPos(ImVec2(at.x + (cell_width(i) - w) / 2, at.y));
     m.control_x[i] = int(at.x + cell_width(i) / 2);
     m.control_y[i] = int(at.y + knob_radius);
+    if(m.flying.earth_mode && (i == latitude || i == longitude))
+    {
+      auto d = m.flying.place();
+      float &v = i == latitude ? d.lat : d.lon;
+      char text[32];
+      std::snprintf(text, sizeof text, "%.3f°", v);
+      float const limit = i == latitude ? 85 : 180;
+      if(knob(p.name, v, -limit, limit, i == latitude ? 36.1f : -112.1f, knob_radius, text, i == longitude)) m.travel(d);
+      return;
+    }
     float v = m.synth.get(i);
     if(p.shape == scale::steps)
     {
@@ -113,6 +124,8 @@ namespace planet
     }
     char text[32];
     value_text(p, v, text, sizeof text);
+    if(m.flying.earth_mode && (i == width || i == length))
+      std::snprintf(text, sizeof text, "%.1fkm", v * span(m.flying.zoom) / 16 * 111.32 * std::cos(m.flying.lat * M_PI / 180));
     float x = float(knob_position(p, v));
     float const initial = float(knob_position(p, p.initial));
     bool const turned = knob(p.name, x, 0, 1, initial, knob_radius, text, p.shape == scale::wrap);
@@ -126,6 +139,17 @@ namespace planet
   {
     ImGui::InvisibleButton("terrain", size);
     ImVec2 const by = ImGui::GetIO().MouseDelta;
+    if(m.flying.earth_mode)
+    {
+      if(dragged() && (by.x || by.y))
+      {
+        auto d = m.flying.place();
+        double y, x;
+        locate(project(d, strip_of(m.synth)), 0.5 - 1.1 * by.x / size.x, 0.5 + by.y / (size.y * (ridge_base(0) - ridge_base(1))), y, x);
+        m.travel({float(geographic(y)), float(x), d.zoom});
+      }
+      return;
+    }
     for(int i : { latitude, longitude }) begin_edit(m, i);
     if(dragged() && (by.x != 0 || by.y != 0))
     {
@@ -143,6 +167,7 @@ namespace planet
   // go there.
   inline void overview(window &w, model &m, palette const &c, ImVec2 size)
   {
+    if(m.flying.earth_mode) return earth_overview(w, m, size);
     picture &p = m.overview;
     if(m.overview_colours != &c)
     {
@@ -208,7 +233,7 @@ namespace planet
   inline void draw_ui(window &w, model &m)
   {
     constexpr float gap = 8, row = 2 * knob_radius + 36, controls = 460;
-    palette const &c = *m.colours.load(std::memory_order_acquire);
+    palette const &c = m.flying.earth_mode ? earth_colours : *m.colours.load(std::memory_order_acquire);
     ImVec2 const all = ImGui::GetIO().DisplaySize;
     ImGui::PushStyleColor(ImGuiCol_Text, c.ink);
     ImGui::PushStyleColor(ImGuiCol_FrameBg, c.dim);
@@ -216,15 +241,24 @@ namespace planet
     ImGui::SetNextWindowSize(all);
     ImGui::Begin("main", nullptr, ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoBackground);
 
-    float const wide = all.x - 2 * gap, bottom = all.y - gap - 2 * row, high = std::max(1.0f, bottom - 2 * gap);
+    ImGui::SetCursorScreenPos({gap, gap});
+    world_bar(m);
+    float const top = 36, wide = all.x - 2 * gap, bottom = all.y - gap - 2 * row, high = std::max(1.0f, bottom - top - gap);
     if(m.world)
     {
       picture &p = m.terrain;
       p.lines = std::clamp(int(p.columns * high / wide), 40, 640);
-      m.view_code.load(std::memory_order_acquire)(p, m.world, strip_of(m.synth), m.synth.get(morph), c);
-      ImGui::SetCursorScreenPos(ImVec2(gap, gap));
+      auto view = m.view_code.load(std::memory_order_acquire);
+      if(m.flying.earth_mode)
+      {
+        auto d = m.flying.place();
+        auto patch = m.flying.tiles.current();
+        view(p, earth_tiles::select(d, patch), project(d, strip_of(m.synth)), m.synth.get(morph), c);
+      }
+      else view(p, m.world, strip_of(m.synth), m.synth.get(morph), c);
+      ImGui::SetCursorScreenPos(ImVec2(gap, top));
       w.image(0, p.pixels.data(), p.columns, p.lines, wide, high);
-      ImGui::SetCursorScreenPos(ImVec2(gap, gap));
+      ImGui::SetCursorScreenPos(ImVec2(gap, top));
       drag_terrain(m, ImVec2(wide, high));
     }
 

@@ -31,6 +31,14 @@ namespace planet
     // Told about edits, on the window's thread. Plugins pass them to the host.
     void (*report)(void *user, edit e){ nullptr };
     void *user{ nullptr };
+    void (*dirty)(void *){};
+    void changed() { if(dirty) dirty(user); }
+    void travel(destination d)
+    {
+      auto before = flying.place();
+      flying.visit(d);
+      if(before != flying.place()) changed();
+    }
     bool editing[param_count]{};
 
     void begin(int i)
