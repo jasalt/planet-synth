@@ -1,0 +1,21 @@
+(ns planet.flight-test
+  "C++ checks in flight_checks.hpp and flight_realtime.cpp."
+  (:require [planet.core :as planet])
+  (:include "planet/flight_checks.hpp" "host/live.hpp" "cstdlib"))
+
+(defn- program! [nm flags]
+  (let [out (str "target/flight-" nm)
+        cmd (str "clang++ -std=c++20 -O2 -g -I native -I test " flags " test/planet/flight_realtime.cpp -ldl -o " out
+                 " && " out " > " out ".log 2>&1")
+        ok? (zero? (cpp/std.system (str cmd)))]
+    (println nm (slurp (str out ".log")))
+    ok?))
+
+(defn -main [& _]
+  (planet/load-map!)
+  (let [ok (mapv boolean [(zero? (cpp/planet.test.flight_checks (cpp/planet.live.world)))
+                          (program! "calls" "-DCOUNT_CALLS")
+                          (program! "races" "-fsanitize=thread")])]
+    (if (every? true? ok)
+      (println "flight ticks, buffer sizes, realtime safety and races passed")
+      (do (println "FAILED:" (pr-str ok)) (cpp/exit 1)))))

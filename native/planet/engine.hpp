@@ -235,6 +235,7 @@ namespace planet
     void silence() { now = next = nullptr; }
     bool fading() const { return next != nullptr; }
     bank const *playing() const { return now; }
+    bool uses(bank const *b) const { return b == now || b == next; }
 
     int active() const
     {
