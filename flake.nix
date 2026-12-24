@@ -26,6 +26,8 @@
           pkgs.pipewire   # ALSA plugin: Nix alsa-lib can't load the host's
           pkgs.clang      # builds target/*.so against the same glibc as jank
           pkgs.gcc
+          pkgs.clap       # plugin API headers
+          pkgs.patchelf
           pkgs.pkg-config
           pkgs.python3    # scripts/fetch-map
         ];

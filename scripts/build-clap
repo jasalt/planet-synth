@@ -1,0 +1,27 @@
+#!/usr/bin/env bash
+# Build target/planet-synth.clap and the test host target/clap-host.
+# Run inside `nix develop`.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+[[ -n ${PLANET_NIX_ENV:-} ]] || { echo "build-clap: run inside 'nix develop'" >&2; exit 1; }
+mkdir -p target
+flags=(-std=c++20 -O2 -Wall -Wextra -I native $(pkg-config --cflags clap))
+
+# To load in hosts with an older glibc (Flatpak Bitwig): the classic TLS
+# dialect, no __isoc23_* imports (glibc_compat.cpp), and no RUNPATH into the
+# Nix store. libstdc++ stays dynamic, because the static one needs new glibc
+# symbols.
+out=target/planet-synth.clap
+clang++ "${flags[@]}" -fPIC -shared -fvisibility=hidden -mtls-dialect=gnu -Wl,--no-undefined \
+  native/clap/plugin.cpp native/clap/glibc_compat.cpp -o "$out.tmp"
+patchelf --remove-rpath "$out.tmp"
+mv -f "$out.tmp" "$out"
+clang++ "${flags[@]}" native/clap/test_host.cpp -ldl -o target/clap-host
+
+newest=$(objdump -T "$out" | grep -oE 'GLIBC_2\.[0-9]+' | sort -uV | tail -1)
+[[ $(printf '%s\n' "$newest" GLIBC_2.32 | sort -V | tail -1) == GLIBC_2.32 ]] ||
+  { echo "build-clap: needs $newest, newer than 2.32" >&2; exit 1; }
+if readelf -Vd "$out" | grep -E 'GNU2_TLS|RUNPATH|RPATH'; then
+  echo "build-clap: not portable" >&2; exit 1
+fi
+echo "$out: $(stat -c %s "$out") bytes, $newest, $(objdump -T "$out" | grep -oE 'GLIBCXX_3[.0-9]+' | sort -uV | tail -1)"
