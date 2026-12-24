@@ -1,0 +1,168 @@
+(ns planet.wavs
+  "Listening tests. Scenes are data; render them to target/wavs:
+
+     (wavs/render! :places)
+     (wavs/render-all!)
+
+   A scene is a vector of steps:
+     [:at strip]          jump to a strip (merged into the current one)
+     [:go seconds strip]  move there, rebuilding the wavetable 30 times a second
+     [:wait seconds]
+     [:on note] [:off note]
+     [:saw]               play a saw instead of terrain
+     [:mark name]         note the time; a picture is saved for terrain
+   Strip keys: :lat :lon :heading :width :length :tilt :morph
+   :align (:off :fundamental :best-match) :gain (:per-row :per-bank) :half?"
+  (:require [clojure.string :as str]
+            [planet.core :as planet])
+  (:include "planet/offline.hpp" "host/live.hpp" "filesystem"))
+
+(def start-strip
+  {:lat -9.5 :lon 289 :heading 90 :width 8 :length 4 :tilt 0 :morph 0.5
+   :align :off :gain :per-row :half? false})
+
+(defn- hold
+  "Play a note for s seconds, then let it fade."
+  [note s]
+  [[:on note] [:wait s] [:off note] [:wait 0.5]])
+
+(def a2 45)
+
+(def scenes
+  {:places
+   (concat
+     (for [step (concat
+                  [[:at {:lat -13.4 :lon 299 :heading 90}] [:mark "canyon"]] (hold a2 4)
+                  [[:at {:lat -13 :lon 281 :heading 0}] [:mark "plateau"]] (hold a2 4)
+                  [[:at {:lat -0.2 :lon 314.1 :heading 0 :length 2}] [:mark "crater"]] (hold a2 4))]
+       step))
+
+   :flight
+   [[:at {:lat -8.5 :lon 282 :heading 100 :length 2}] [:mark "start"] [:on a2]
+    [:go 10 {:lat -11.5 :lon 292}] [:mark "Melas and Coprates"]
+    [:go 10 {:lat -13.5 :lon 302}] [:mark "eastern canyon"]
+    [:go 10 {:lat -14.7 :lon 312}] [:mark "end"] [:off a2] [:wait 0.5]]
+
+   :morph
+   (mapcat (fn [a]
+             [[:at {:lat -9.5 :lon 289 :length 8 :morph 0 :align a}] [:mark (name a)]
+              [:on a2] [:go 6 {:morph 1}] [:go 1 {:morph 0}] [:off a2] [:wait 0.5]])
+           [:off :fundamental :best-match])
+
+   :gain
+   (mapcat (fn [g]
+             [[:at {:lat -13 :lon 290 :heading 0 :length 10 :morph 0 :gain g}] [:mark (name g)]
+              [:on a2] [:go 6 {:morph 1}] [:off a2] [:wait 0.5]])
+           [:per-row :per-bank])
+
+   :resolution
+   (mapcat (fn [[w n]]
+             (mapcat (fn [half?]
+                       (concat [[:at {:lat -13.4 :lon 299 :width w :half? half?}]
+                                [:mark (str "width-" w (if half? "-64px" "-128px"))]]
+                               (hold n 2.5)))
+                     [false true]))
+           [[1 33] [1 45] [8 33] [8 45]])
+
+   :shape
+   (concat
+     [[:at {:width 1}] [:mark "width 1 to 12"] [:on a2] [:go 6 {:width 12}] [:off a2] [:wait 0.5]
+      [:at {:width 8 :heading 0}] [:mark "heading 0 to 360"] [:on a2] [:go 8 {:heading 360}] [:off a2] [:wait 0.5]
+      [:at {:heading 90 :tilt -1}] [:mark "tilt -1 to 1"] [:on a2] [:go 6 {:tilt 1}] [:off a2] [:wait 0.5]])
+
+   :notes
+   (concat
+     [[:at {:lat -13.4 :lon 299}] [:mark "scale"]]
+     (mapcat #(vector [:on %] [:wait 0.45] [:off %]) [24 28 31 36 40 43 48 52 55 60 64 67 72 76 79 84 88 91 96 100 103 108])
+     [[:wait 0.6] [:mark "chords"]]
+     (mapcat (fn [chord]
+               (concat (map #(vector :on %) chord) [[:wait 1.8]] (map #(vector :off %) chord) [[:wait 0.2]]))
+             [[45 52 60 64] [41 48 57 60] [36 48 55 64] [43 50 59 62]])
+     [[:wait 0.5]])
+
+   :reference
+   (concat [[:saw] [:mark "saw"]] (hold a2 4)
+           [[:at {:lat -13.4 :lon 299}] [:mark "canyon"]] (hold a2 4))})
+
+(def ^:private param-index {:morph 5 :attack 8 :release 9 :level 10})
+(defn- set-param! [k v]
+  (cpp/planet.offline.set (cpp/cast cpp/int (param-index k)) (cpp/cast cpp/double v)))
+
+(def ^:private align-index {:off 0 :fundamental 1 :best-match 2})
+
+(defn- fly! [{:keys [lat lon heading width length tilt align gain half? morph]}]
+  (set-param! :morph morph)
+  (cpp/planet.offline.fly (cpp/planet.live.world) (cpp/cast cpp/bool half?)
+                          (cpp/cast cpp/double lat) (cpp/cast cpp/double lon) (cpp/cast cpp/double heading)
+                          (cpp/cast cpp/double width) (cpp/cast cpp/double length) (cpp/cast cpp/double tilt)
+                          (cpp/cast cpp/int (align-index align)) (cpp/cast cpp/bool (= :per-bank gain))))
+
+(defn- wait! [seconds]
+  (cpp/.render (cpp/planet.offline.it) (cpp/cast cpp/int (* 48000 seconds))))
+
+(defn- between [a b x]
+  (reduce (fn [m [k v]] (assoc m k (+ (double (get a k)) (* x (- (double v) (double (get a k))))))) a b))
+
+(defn- play!
+  "Run a scene. Returns its marks: [[seconds name] ...]."
+  [scene picture-fn]
+  (set-param! :level 1)
+  (set-param! :attack 0.01)
+  (set-param! :release 0.12)
+  (set-param! :morph (:morph start-strip))
+  (cpp/.begin (cpp/planet.offline.it)) ; after the parameters, which it starts from
+  (loop [steps scene strip start-strip marks []]
+    (if-let [[op a b] (first steps)]
+      (case op
+        :at (let [s (merge strip a)] (fly! s) (recur (rest steps) s marks))
+        :go (let [n (int (* 30 a))]
+              (dotimes [i n]
+                (fly! (between strip b (/ (double (inc i)) n)))
+                (wait! (/ 1 30.0)))
+              (recur (rest steps) (merge strip b) marks))
+        :wait (do (wait! a) (recur (rest steps) strip marks))
+        :on (do (cpp/planet.offline.note_on (cpp/cast cpp/int a) (cpp/cast cpp/double 0.8)) (recur (rest steps) strip marks))
+        :off (do (cpp/planet.offline.note_off (cpp/cast cpp/int a)) (recur (rest steps) strip marks))
+        :saw (do (cpp/planet.offline.play_saw) (recur (rest steps) strip marks))
+        :mark (do (picture-fn a)
+                  (recur (rest steps) strip (conj marks [(cpp/planet.offline.seconds) a]))))
+      marks)))
+
+(defn render!
+  "Render scene k (a key of `scenes`, or [name steps]) to dir as WAV, pictures
+   and settings. Returns a summary including the automatic checks."
+  ([k] (render! k "target/wavs"))
+  ([k dir]
+   (planet/load-map!)
+   (let [[nm scene] (if (keyword? k) [(name k) (scenes k)] k)
+         base (str dir "/" nm)]
+     (cpp/std.filesystem.create_directories (cpp/std.filesystem.path (cpp/cast cpp/std.string dir)))
+     (play! scene (fn [_] nil))
+     (let [sum (cpp/planet.offline.checksum)
+           marks (play! scene #(cpp/planet.offline.write_picture
+                                 (cpp/cast cpp/std.string (str base "-" (str/replace % " " "-") ".bmp"))))
+           peak (cpp/planet.offline.peak)
+           ends (concat (map first (rest marks)) [(cpp/planet.offline.seconds)])
+           result {:file (str base ".wav")
+                   :seconds (cpp/planet.offline.seconds)
+                   :peak peak
+                   :fade-step (cpp/planet.offline.fade_step)
+                   :repeatable? (= sum (cpp/planet.offline.checksum))
+                   :marks (mapv (fn [[t m] end]
+                                  {:at t :name m
+                                   :level-db (cpp/planet.offline.level_db (cpp/cast cpp/double t) (cpp/cast cpp/double (- end 0.5)))})
+                                marks ends)}]
+       (when-not (cpp/planet.offline.write_wav (cpp/cast cpp/std.string (:file result)))
+         (throw (ex-info (str "can't write " (:file result)) {})))
+       (spit (str base ".edn") (str (pr-str {:start start-strip :steps (vec scene) :result result}) "\n"))
+       (assoc result :ok? (and (<= peak 1.0) (> peak 0.01) (< (:fade-step result) 1.5) (:repeatable? result)))))))
+
+(defn render-all! []
+  (mapv render! (keys scenes)))
+
+(defn -main [& _]
+  (let [rs (render-all!)]
+    (doseq [{:keys [file seconds peak fade-step ok? marks]} rs]
+      (println (if ok? "ok    " "FAILED") file seconds "s, peak" peak ", fade step" fade-step)
+      (doseq [{:keys [at name level-db]} marks] (println "         " at "s" name level-db "dB")))
+    (when (every? :ok? rs) (println "wavs passed"))))

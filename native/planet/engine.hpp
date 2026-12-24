@@ -168,6 +168,8 @@ namespace planet
     void note_on(int note, float velocity)
     {
       if(velocity <= 0) return note_off(note);
+      // From silence, start at the set Morph instead of gliding to it.
+      if(active() == 0) smooth_morph = get(morph);
       // A note that is already sounding is played again on its own voice.
       voice *v = nullptr;
       for(auto &x : voices)
@@ -224,6 +226,8 @@ namespace planet
       if(!now) now = b;
       else if(b != now) { next = b; mix = 0; }
     }
+    // Forget the banks at once. Only while no notes sound.
+    void silence() { now = next = nullptr; }
     bool fading() const { return next != nullptr; }
     bank const *playing() const { return now; }
 
