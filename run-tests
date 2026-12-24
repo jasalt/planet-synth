@@ -1,0 +1,26 @@
+#!/usr/bin/env bash
+# Run every test/planet/*_test.jank, or the named ones: ./run-tests host
+# Each test must print a line ending in "passed": jank can exit 0 after an
+# uncaught exception. PLANET_TEST_TIMEOUT (default 300 s) applies per test.
+set -uo pipefail
+cd "$(dirname "$0")"
+source scripts/env.sh
+names=("$@")
+if [[ ${#names[@]} == 0 ]]; then
+  for f in test/planet/*_test.jank; do n=${f##*/}; names+=("${n%_test.jank}"); done
+fi
+bad=0
+for n in "${names[@]}"; do
+  out=$(timeout "${PLANET_TEST_TIMEOUT:-300}" "$JANK" "${jank_flags[@]}" --module-path "$module_path" \
+    run-main "planet.${n//_/-}-test" 2>&1)
+  rc=$?
+  # PortAudio/ALSA probe noise on machines without a sound card.
+  out=$(grep -vE '^(ALSA lib|Cannot connect|jack server|JackShm)' <<<"$out")
+  if [[ $rc == 0 ]] && grep -qE ' passed$' <<<"$out"; then
+    grep -E ' passed$' <<<"$out"
+    [[ -n ${VERBOSE:-} ]] && printf '%s\n' "$out"
+  else
+    printf '%s\n' "$out"; echo "run-tests: $n FAILED (exit $rc)" >&2; bad=1
+  fi
+done
+exit $bad

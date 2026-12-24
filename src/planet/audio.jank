@@ -1,0 +1,52 @@
+(ns planet.audio
+  "Audio drivers and live C++ compiles (native/host/audio.hpp).
+
+   The audio thread runs only C++. Drivers:
+     :portaudio  default output device
+     :null       a C++ thread that renders blocks at real-time pace, for
+                 machines without audio
+     :auto       :portaudio, falling back to :null"
+  (:include "host/audio.hpp"))
+
+(defonce ^:private version (atom 0))
+
+(defn running? [] (cpp/planet.audio.running))
+(defn driver [] (keyword (str (cpp/planet.audio.driver_name))))
+(defn error [] (str (cpp/planet.audio.error)))
+
+(defn stop! [] (cpp/planet.audio.stop) nil)
+
+(defn start!
+  "Start audio. Options: :driver (:auto), :sample-rate (48000), :frames per
+   block (128). Returns the driver used; throws ex-info if none started."
+  ([] (start! {}))
+  ([{:keys [driver sample-rate frames] :or {driver :auto sample-rate 48000 frames 128}}]
+   (stop!)
+   (let [sr (cpp/cast cpp/double sample-rate)
+         n (cpp/cast cpp/int frames)
+         pa? (and (not= :null driver) (cpp/planet.audio.start_portaudio sr n))
+         ok? (or pa? (and (not= :portaudio driver) (cpp/planet.audio.start_null sr n)))]
+     (when-not ok?
+       (throw (ex-info (str "could not start audio: " (error)) {:driver driver})))
+     (planet.audio/driver))))
+
+(defn stats []
+  {:driver (driver)
+   :sample-rate (cpp/planet.audio.sample_rate)
+   :blocks (cpp/planet.audio.blocks)
+   :xruns (cpp/planet.audio.xruns)
+   :max-block-us (cpp/planet.audio.max_block_us)})
+
+(defn reset-stats! [] (cpp/planet.audio.reset_stats) nil)
+
+(defn next-version!
+  "A fresh C++ namespace name. C++ can't redefine a function, so each live
+   compile goes into its own namespace."
+  []
+  (str "live" (swap! version inc)))
+
+(defn compile-cpp!
+  "Compile C++ in this process."
+  [src]
+  (eval (list 'cpp/raw src))
+  nil)

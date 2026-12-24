@@ -1,0 +1,68 @@
+(ns planet.host-test
+  "Null driver, replacing a live-compiled source while it runs, and the MIDI
+   queue. No sound card needed."
+  (:require [planet.audio :as audio])
+  (:include "host/audio.hpp" "host/midi.hpp" "unistd.h" "atomic"))
+
+(defonce failures (atom []))
+(defn- check [label ok] (when-not ok (swap! failures conj label)) ok)
+(defn- sleep-ms [ms] (cpp/usleep (cpp/cast cpp/int (* 1000 ms))))
+
+(cpp/raw "namespace planet::host_test {
+  inline std::atomic<int> last{0};
+  inline int seen() { return last.load(); }
+  // Order, drop counting and recovery of the MIDI queue; nullptr if all hold.
+  inline char const *midi_check() {
+    midi::event e{};
+    if(midi::take(e)) return \"queue starts empty\";
+    midi::send(midi::note_on, 2, 69, 127);
+    midi::send(midi::pitch_bend, 0, -8192, 0);
+    if(!midi::take(e) || e.kind != midi::note_on || e.channel != 2 || e.a != 69 || e.b != 127) return \"first event\";
+    if(!midi::take(e) || e.kind != midi::pitch_bend || e.a != -8192) return \"second event\";
+    for(int i = 0; i < 1100; ++i) midi::send(midi::cc, 0, 1, i % 128);
+    if(midi::dropped() != 76) return \"overflow counted\";
+    int n = 0;
+    while(midi::take(e)) ++n;
+    if(n != 1024) return \"drains 1024\";
+    midi::send(midi::note_off, 0, 60, 0);
+    if(!midi::take(e) || e.a != 60) return \"works after overflow\";
+    return nullptr;
+  }
+}")
+
+(defn- source!
+  "Compile a source that records value v, and install it."
+  [v]
+  (let [n (audio/next-version!)]
+    (audio/compile-cpp!
+     (str "namespace planet::" n " {\n"
+          "  inline void source(float *out, int n) { host_test::last = " v "; for(int i = 0; i < n; ++i) out[i] = 0.1f; }\n"
+          "  static bool set = (audio::set_source(&source), true);\n}"))))
+
+(defn -main [& _]
+  (check "null driver" (= :null (audio/start! {:driver :null :frames 128})))
+  (audio/reset-stats!)
+  (dotimes [i 5]
+    (source! (inc i))
+    (sleep-ms 60)
+    (check (str "source " (inc i) " is live") (= (inc i) (cpp/planet.host_test.seen))))
+  (let [st (audio/stats)]
+    (println (pr-str st))
+    (check "blocks" (> (:blocks st) 80))
+    (check "no xruns" (zero? (:xruns st))))
+  (audio/stop!)
+  (check "stopped" (not (audio/running?)))
+  (check "start again" (= :null (audio/start! {:driver :null})))
+  (audio/stop!)
+  (let [r (cpp/planet.host_test.midi_check)]
+    (check "midi queue" (cpp/== r cpp/nullptr))
+    (when-not (cpp/== r cpp/nullptr) (println "midi:" (str r))))
+  ;; ALSA either opens or explains itself (there may be no sequencer).
+  (if (cpp/planet.midi.open)
+    (do (println "midi sources:" (str (cpp/planet.midi.sources)))
+        (cpp/planet.midi.close)
+        (check "midi closed" (not (cpp/planet.midi.is_open))))
+    (check "midi error text" (seq (str (cpp/planet.midi.error)))))
+  (if (empty? @failures)
+    (println "host drivers, live source and midi passed")
+    (do (println "FAILED:" (pr-str @failures)) (cpp/exit 1))))
