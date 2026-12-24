@@ -47,6 +47,15 @@ namespace planet::live
   {
     // The first time, nothing renders yet, so the flight can start.
     if(!the_flight.running()) the_flight.start(the_map);
+    // When the process exits, stop the worker before its code is unloaded, and
+    // the audio thread before that, as it uses the flight.
+    static std::once_flag once;
+    std::call_once(once, [] {
+      std::atexit([] {
+        audio::stop();
+        the_flight.stop();
+      });
+    });
     audio::set_source(&source);
   }
 
