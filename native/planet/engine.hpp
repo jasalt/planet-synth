@@ -7,6 +7,8 @@
 // from any thread. Nothing here allocates or locks.
 #pragma once
 
+#include "planet/scan.hpp"
+
 #include <algorithm>
 #include <atomic>
 #include <cmath>
@@ -17,6 +19,7 @@ namespace planet
   constexpr int max_block = 64; // voice functions get at most this many samples
   constexpr float bend_range = 2.0f; // semitones
   constexpr float steal_fade = 0.003f; // seconds
+  constexpr float bank_fade = 0.02f;
 
   enum param : int
   {
@@ -47,6 +50,10 @@ namespace planet
   {
     float sample_rate;
     float const *params; // param_count values, fixed for the block
+    float const *morph;  // per sample, smoothed, 0..1
+    bank const *now;     // nullptr until the first bank arrives
+    bank const *next;    // nullptr unless crossfading
+    float const *mix;    // per sample share of next, 0..1
   };
 
   // Adds n samples of v to out, advancing phase and envelope. Sets v.state to
@@ -70,7 +77,7 @@ namespace planet
     return std::exp(-6.9078f / std::max(1.0f, b.params[release] * b.sample_rate));
   }
 
-  // The default voice: a sine, for checking the engine without a map.
+  // A sine, for checking the engine without a map.
   inline void test_tone(voice &v, block const &b, float *out, int n)
   {
     float const up = attack_step(b), down = release_mul(b);
@@ -84,10 +91,60 @@ namespace planet
     if(v.state == voice::released && v.env < 1e-4f) v.state = voice::idle;
   }
 
+  // Table choice for a pitch: tables floor(x) and floor(x) + 1 are mixed, so
+  // harmonics fade as the pitch glides. All of them stay below Nyquist and
+  // 20 kHz.
+  inline float table_choice(float hz, float sample_rate)
+  {
+    float const limit = std::min(20000.0f, 0.5f * sample_rate);
+    return std::clamp(1 + std::log2(top_harmonic * std::max(hz, 1.0f) / limit), 0.0f, octaves - 1.0f);
+  }
+
+  // Four-point cubic (Catmull-Rom) read of one cycle.
+  inline float read_cycle(float const *t, int i, float f)
+  {
+    constexpr int m = points - 1;
+    float const a = t[(i - 1) & m], b = t[i], c = t[(i + 1) & m], d = t[(i + 2) & m];
+    return b + 0.5f * f * (c - a + f * (2 * a - 5 * b + 4 * c - d + f * (3 * (b - c) + d - a)));
+  }
+
+  inline float read_bank(bank const &b, float table, float morph, double phase)
+  {
+    int const o = std::min(int(table), octaves - 2);
+    float const fo = table - o, y = std::clamp(morph, 0.0f, 1.0f) * (rows - 1);
+    int const r = std::min(int(y), rows - 2);
+    float const fy = y - r;
+    double const x = phase * points;
+    int const i = int(x) & (points - 1);
+    float const f = float(x - std::floor(x));
+    auto at = [&](int oct) {
+      float const p = read_cycle(b.cycle(oct, r), i, f), q = read_cycle(b.cycle(oct, r + 1), i, f);
+      return p + (q - p) * fy;
+    };
+    float const p = at(o);
+    return p + (at(o + 1) - p) * fo;
+  }
+
+  // The terrain oscillator.
+  inline void terrain_voice(voice &v, block const &b, float *out, int n)
+  {
+    float const up = attack_step(b), down = release_mul(b), table = table_choice(v.hz, b.sample_rate);
+    double const step = v.hz / b.sample_rate;
+    for(int i = 0; i < n; ++i)
+    {
+      float x = b.now ? read_bank(*b.now, table, b.morph[i], v.phase) : 0.0f;
+      if(b.next) x += (read_bank(*b.next, table, b.morph[i], v.phase) - x) * b.mix[i];
+      out[i] += x * envelope(v, up, down) * v.velocity * v.gain;
+      v.phase += step;
+      v.phase -= std::floor(v.phase);
+    }
+    if(v.state == voice::released && v.env < 1e-4f) v.state = voice::idle;
+  }
+
   struct engine
   {
     std::atomic<float> params[param_count];
-    std::atomic<voice_fn> voice_code{ &test_tone };
+    std::atomic<voice_fn> voice_code{ &terrain_voice };
     voice voices[max_voices];
     float sample_rate{ 48000 };
     float bend{ 0 }; // semitones
@@ -156,7 +213,19 @@ namespace planet
       for(auto &v : voices) v = voice{};
       bend = 0;
       clock = 0;
+      smooth_level = get(level);
+      smooth_morph = get(morph);
     }
+
+    // Crossfade to b. The caller keeps b alive until it is no longer now or
+    // next, and waits while fading() is true.
+    void play(bank const *b)
+    {
+      if(!now) now = b;
+      else if(b != now) { next = b; mix = 0; }
+    }
+    bool fading() const { return next != nullptr; }
+    bank const *playing() const { return now; }
 
     int active() const
     {
@@ -200,12 +269,18 @@ namespace planet
     {
       float p[param_count];
       for(int i = 0; i < param_count; ++i) p[i] = params[i].load(std::memory_order_relaxed);
-      block const b{ sample_rate, p };
+      float morphs[max_block], mixes[max_block];
+      float const ease = std::min(1.0f, 200.0f / sample_rate); // about 5 ms
+      for(int i = 0; i < n; ++i)
+      {
+        morphs[i] = smooth_morph += (p[morph] - smooth_morph) * ease;
+        mixes[i] = mix = next ? std::min(1.0f, mix + 1.0f / (bank_fade * sample_rate)) : 0.0f;
+      }
+      block const b{ sample_rate, p, morphs, now, next, mixes };
       voice_fn const code = voice_code.load(std::memory_order_acquire);
       std::fill(out, out + n, 0.0f);
       for(auto &v : voices)
       {
-        if(v.state == voice::idle) continue;
         for(int i = 0; i < n && v.state != voice::idle;)
         {
           v.hz = 440.0f * std::exp2((float(v.note) - 69.0f + bend) / 12.0f);
@@ -221,20 +296,29 @@ namespace planet
             start(v, v.next_note, v.next_velocity, v.next_held);
             continue;
           }
-          code(v, b, out + i, 1);
+          block one = b;
+          one.morph += i;
+          one.mix += i;
+          code(v, one, out + i, 1);
           if(v.state == voice::idle) v.state = voice::held; // still waiting to restart
           ++i;
         }
       }
       for(int i = 0; i < n; ++i)
       {
-        // Level is smoothed over about 5 ms so automation does not click.
-        smooth_level += (p[level] - smooth_level) * std::min(1.0f, 200.0f / sample_rate);
+        smooth_level += (p[level] - smooth_level) * ease;
         out[i] *= smooth_level * headroom;
+      }
+      if(next && mix >= 1)
+      {
+        now = next;
+        next = nullptr;
       }
     }
 
-    static constexpr float headroom = 1.0f / max_voices;
-    float smooth_level{ 0.5f };
+    // Eight full voices reach at most 1 at the default Level of 0.5.
+    static constexpr float headroom = 2.0f / max_voices;
+    float smooth_level{ 0.5f }, smooth_morph{ 0 }, mix{ 0 };
+    bank const *now{ nullptr }, *next{ nullptr };
   };
 }

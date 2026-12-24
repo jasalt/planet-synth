@@ -1,0 +1,10 @@
+(ns planet.osc-test
+  "C++ checks in osc_checks.hpp."
+  (:require [planet.core :as planet])
+  (:include "planet/osc_checks.hpp" "host/live.hpp"))
+
+(defn -main [& _]
+  (planet/load-map!)
+  (if (zero? (cpp/planet.test.osc_checks (cpp/planet.live.world)))
+    (println "oscillator pitch, aliasing, crossfade and headroom passed")
+    (cpp/exit 1)))
