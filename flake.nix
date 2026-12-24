@@ -27,6 +27,8 @@
           pkgs.clang      # builds target/*.so against the same glibc as jank
           pkgs.gcc
           pkgs.clap       # plugin API headers
+          pkgs.curl.dev   # Terrarium tiles
+          pkgs.stb
           pkgs.patchelf
           pkgs.libGL      # window: Pugl and ImGui are built from source
           pkgs.libx11

@@ -65,6 +65,7 @@ namespace planet::live
       std::atexit([] {
         audio::stop();
         the_flight.stop();
+        the_flight.tiles.shutdown();
       });
     });
     audio::set_source(&source);

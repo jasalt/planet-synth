@@ -22,7 +22,7 @@ fi
 clang -c -fPIC native/clap/map_data.S -o target/map_data.o
 out=target/planet-synth.clap
 clang++ "${flags[@]}" -fPIC -shared -fvisibility=hidden -mtls-dialect=gnu -Wl,--no-undefined -Wl,--exclude-libs,ALL \
-  native/clap/plugin.cpp native/planet/window.cpp native/clap/glibc_compat.cpp \
+  native/clap/plugin.cpp native/planet/window.cpp native/planet/earth.cpp native/planet/earth_data.S native/clap/glibc_compat.cpp \
   target/map_data.o target/libgui.a $(pkg-config --libs gl x11) -ldl -o "$out.tmp"
 patchelf --remove-rpath "$out.tmp"
 mv -f "$out.tmp" "$out"

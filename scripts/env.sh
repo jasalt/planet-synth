@@ -19,7 +19,7 @@ lib=$root/target/libplanet.so
 if [[ ! -f $lib || -n $(find "$root/native" "$root/scripts/env.sh" "$root/target/libgui.a" -newer "$lib" -type f -not -path '*/clap/*' | head -1) ]]; then
   echo "building $lib" >&2
   ${CXX:-clang++} -std=c++20 -O2 -Wall -Wextra -fPIC -shared -I "$root/native" "${gui_flags[@]}" \
-    "$root"/native/host/*.cpp "$root"/native/planet/*.cpp \
+    "$root"/native/host/*.cpp "$root"/native/planet/*.cpp "$root/native/planet/earth_data.S" -Wa,-I,"$root" \
     -Wl,--whole-archive "$root/target/libgui.a" -Wl,--no-whole-archive \
     $(pkg-config --cflags --libs portaudio-2.0 alsa gl x11) -ldl -o "$lib.tmp" || exit 1
   mv -f "$lib.tmp" "$lib"
@@ -31,4 +31,4 @@ jank_flags=(-O2 -I "$root/native" -I "$root/test" "${gui_flags[@]}" -L "$root/ta
 module_path=$root/src:$root/test
 export LIBGL_DRIVERS_PATH=$PLANET_MESA/lib/dri
 # The plugin has no RUNPATH, so test hosts need libGL and libX11 from here.
-export LD_LIBRARY_PATH=$root/target:$PLANET_MESA/lib:$(pkg-config --variable=libdir gl):$(pkg-config --variable=libdir x11)${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}
+export LD_LIBRARY_PATH=$root/target:$(pkg-config --variable=libdir libcurl):$PLANET_MESA/lib:$(pkg-config --variable=libdir gl):$(pkg-config --variable=libdir x11)${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}

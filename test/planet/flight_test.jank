@@ -5,7 +5,7 @@
 
 (defn- program! [nm flags]
   (let [out (str "target/flight-" nm)
-        cmd (str "clang++ -std=c++20 -O2 -g -I native -I test " flags " test/planet/flight_realtime.cpp -ldl -o " out
+        cmd (str "clang++ -std=c++20 -O2 -g -I native -I test " flags " test/planet/flight_realtime.cpp native/planet/earth.cpp native/planet/earth_data.S -ldl -o " out
                  " && " out " > " out ".log 2>&1")
         ok? (zero? (cpp/std.system (str cmd)))]
     (println nm (slurp (str out ".log")))
@@ -15,7 +15,8 @@
   (planet/load-map!)
   (let [ok (mapv boolean [(zero? (cpp/planet.test.flight_checks (cpp/planet.live.world)))
                           (program! "calls" "-DCOUNT_CALLS")
-                          (program! "races" "-fsanitize=thread")])]
+                          (program! "races" "-fsanitize=thread")
+                          (zero? (cpp/std.system "clang++ -std=c++20 -O2 -I native test/planet/earth.cpp -Ltarget -lplanet -o target/earth-test && python3 test/planet/tiles.py"))])]
     (if (every? true? ok)
       (println "flight ticks, buffer sizes, realtime safety and races passed")
       (do (println "FAILED:" (pr-str ok)) (cpp/exit 1)))))

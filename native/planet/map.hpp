@@ -16,6 +16,8 @@ namespace planet
     double north{ 0 }, west{ 0 }; // outer edges of the first pixel
     double per_degree{ 1 };
 
+    bool periodic{ false }; // whole Earth, in Web Mercator degrees
+
     explicit operator bool() const { return data != nullptr; }
 
     // Height in metres, interpolated between pixel centres. Positions outside
@@ -23,6 +25,7 @@ namespace planet
     float at(double lat, double lon) const
     {
       double const y = std::clamp((north - lat) * per_degree - 0.5, 0.0, double(rows - 1));
+      if(periodic) lon -= 360 * std::floor((lon - west) / 360);
       double const x = std::clamp((lon - west) * per_degree - 0.5, 0.0, double(cols - 1));
       int const r = std::min(int(y), rows - 2), c = std::min(int(x), cols - 2);
       float const fy = float(y - r), fx = float(x - c);

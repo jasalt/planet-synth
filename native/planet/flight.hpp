@@ -11,6 +11,7 @@
 #pragma once
 
 #include "planet/engine.hpp"
+#include "planet/earth.hpp"
 
 #include <algorithm>
 #include <atomic>
@@ -42,6 +43,17 @@ namespace planet
   {
   public:
     engine &synth;
+    earth_tiles tiles;
+    std::atomic<bool> earth_mode{ false };
+    std::atomic<float> lat{ 36.1f }, lon{ -112.1f };
+    std::atomic<int> zoom{ 8 };
+    destination place() const { return { lat, lon, zoom }; }
+    void visit(destination d)
+    {
+      lat = std::clamp(d.lat, -85.0f, 85.0f);
+      lon = d.lon - 360 * std::floor((d.lon + 180) / 360);
+      zoom = std::clamp(d.zoom, 3, 10);
+    }
     std::atomic<bool> offline{ false };
     std::atomic<scan_fn> code{ &scan_strip }; // a new one rebuilds the bank
 
@@ -61,6 +73,10 @@ namespace planet
       if(!m) return;
       world = m;
       asked = strip_of(synth);
+      on_earth = earth_mode;
+      where = place();
+      revision = tiles.revision;
+      frozen = offline ? tiles.current() : nullptr;
       asked_code = code.load(std::memory_order_acquire);
       job = &banks[0];
       build();
@@ -153,7 +169,13 @@ namespace planet
       }
       strip const s = strip_of(synth);
       scan_fn const f = code.load(std::memory_order_acquire);
-      if(s == asked && f == asked_code) return;
+      bool const earth = earth_mode;
+      auto const d = place();
+      unsigned const rev = offline ? revision : tiles.revision.load();
+      if(s == asked && f == asked_code && on_earth == earth && (!earth || (where == d && revision == rev))) return;
+      on_earth = earth;
+      where = d;
+      revision = rev;
       asked = s;
       asked_code = f;
       for(bank &b : banks)
@@ -182,7 +204,13 @@ namespace planet
     void build()
     {
       auto const from = std::chrono::steady_clock::now();
-      asked_code(work_memory, world, asked, *job);
+      if(on_earth)
+      {
+        if(!offline) tiles.request(where);
+        auto const p = offline ? frozen : tiles.current();
+        asked_code(work_memory, earth_tiles::select(where, p), project(where, asked), *job);
+      }
+      else asked_code(work_memory, world, asked, *job);
       publish(*job);
       float const ms = std::chrono::duration<float, std::milli>(std::chrono::steady_clock::now() - from).count();
       build_ms = ms;
@@ -211,6 +239,10 @@ namespace planet
     // The job. The audio thread writes it unless state is `wanted`; then the
     // worker reads it.
     strip asked;
+    destination where;
+    bool on_earth{};
+    unsigned revision{};
+    std::shared_ptr<patch const> frozen;
     scan_fn asked_code{ nullptr };
     bank *job{ nullptr };
     std::atomic<int> state{ idle }, bell{ 0 };
