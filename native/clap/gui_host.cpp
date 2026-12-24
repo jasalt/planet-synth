@@ -157,11 +157,11 @@ namespace
   {
     return std::set<unsigned long>(p.begin(), p.end()).size() > 20;
   }
-  // The part below the moving picture: the knob. 960 wide: from y = 362.
+  // The part below the terrain view: the knob. 960 wide: from y = 422.
   std::vector<unsigned long> knob(instance const &i)
   {
     auto const p = pixels(i);
-    return p.size() == 480 * 300 ? std::vector(p.begin() + 480 * 182, p.end()) : std::vector<unsigned long>{};
+    return p.size() == 480 * 300 ? std::vector(p.begin() + 480 * 211, p.end()) : std::vector<unsigned long>{};
   }
 }
 
@@ -187,14 +187,11 @@ int main(int argc, char **argv)
     check(ok, "two windows open");
     if(!ok) return 1;
     run({ &a, &b }, 600);
-    auto const before = pixels(a);
-    check(drawn(before) && drawn(pixels(b)), "both windows show the UI");
-    run({ &a, &b }, 200);
-    check(pixels(a) != before, "the picture moves");
+    check(drawn(pixels(a)) && drawn(pixels(b)), "both windows show the UI");
 
-    // The Morph knob is at (8, 366), 44 px wide.
+    // The Morph knob is at (8, 425), 44 px wide.
     auto const a0 = knob(a), b0 = knob(b);
-    check(planet::test::drag(child(a), 30, 388, 320), "mouse events sent");
+    check(planet::test::drag(child(a), 30, 447, 379), "mouse events sent");
     run({ &a, &b }, 400);
     check(!a0.empty() && knob(a) != a0, "the knob follows a drag");
     check(!b0.empty() && knob(b) == b0, "the other instance does not");

@@ -1,6 +1,7 @@
 (ns planet.params-test
   "The parameter table and its generated header."
   (:require [clojure.string :as str]
+            [planet.palette :as palette]
             [planet.params :as params]))
 
 (defn- rows
@@ -15,6 +16,7 @@
         broken? (fn [table retired] (boolean (seq (params/problems table retired))))]
     (check (str "table is valid: " (pr-str (params/problems t params/retired))) (not (broken? t params/retired)))
     (check "header is up to date; run scripts/generate" (= (slurp params/header-file) (params/cpp t params/retired)))
+    (check "palette header is up to date; run scripts/generate" (= (slurp palette/header-file) (palette/header)))
     ;; Published IDs. Never edit these lines, only add to them.
     (check "IDs are unchanged"
            (= {:lat 1 :lon 2 :heading 3 :width 4 :length 5 :morph 6 :tilt 7 :align 8 :attack 9 :release 10 :level 11}

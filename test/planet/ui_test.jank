@@ -1,6 +1,8 @@
 (ns planet.ui-test
-  "Opens the real window (needs a display): knob, picture, live code and reopen."
+  "Opens the real window (needs a display): terrain view, knob, live code and
+   reopen."
   (:require [planet.core :as planet]
+            [planet.palette :as palette]
             [planet.params :as params]
             [planet.ui :as ui])
   (:include "host/live.hpp" "host/drag.hpp" "unistd.h"))
@@ -16,10 +18,34 @@
     (println "renderer:" (ui/open!))
     (sleep-ms 500)
     (check (str "draws frames: " (ui/frames)) (> (ui/frames) 10))
-    (ui/screenshot! "target/ui-1.bmp")
-    (sleep-ms 200)
-    (ui/screenshot! "target/ui-2.bmp")
-    (check "the picture moves" (not= (slurp "target/ui-1.bmp") (slurp "target/ui-2.bmp")))
+    ;; The view follows flight and Morph, and its code and colours can change.
+    (let [n (atom 0)
+          shot! (fn []
+                  (sleep-ms 100)
+                  (let [f (str "target/ui-view-" (swap! n inc) ".bmp")]
+                    (ui/screenshot! f)
+                    f))
+          same? (fn [a b] (cpp/planet.test.same_file (str a) (str b)))
+          start (shot!)
+          again (shot!)
+          _ (planet/fly! {:lat -13.4 :lon 300 :width 6 :length 8})
+          flown (shot!)
+          _ (planet/set! :morph 0.5)
+          morphed (shot!)
+          _ (ui/palette! (assoc palette/mars :accent [255 0 255]))
+          recoloured (shot!)
+          _ (ui/live-view! "draw_ridges(out, m, s, morph, c); for(auto &p : out.pixels) p ^= 0xFFFFFF;")
+          inverted (shot!)
+          _ (ui/reset-view!)
+          _ (ui/palette! palette/mars)
+          back (shot!)]
+      (check "still when nothing changes" (same? start again))
+      (check "the view follows flight" (not (same? start flown)))
+      (check "the view follows Morph" (not (same? flown morphed)))
+      (check "live palette" (not (same? morphed recoloured)))
+      (check "live renderer" (not (same? recoloured inverted)))
+      (check "view and palette restored" (same? morphed back)))
+    (planet/set! :morph 0)
     ;; A new UI, with the knob at a known place, while the window is open.
     (ui/live-ui! "ImGui::SetNextWindowPos(ImVec2(0, 0));
                   ImGui::Begin(\"live\", nullptr, ImGuiWindowFlags_NoDecoration);
@@ -42,5 +68,5 @@
     (sleep-ms 100)
     ;; Left open: exit must stop it. Returning from -main would not do, as jank
     ;; then frees compiled code before exit handlers run.
-    (when (zero? @bad) (println "window knob, picture, live code and reopen passed"))
+    (when (zero? @bad) (println "window knob, terrain view, live code and reopen passed"))
     (cpp/exit (cpp/cast cpp/int (if (zero? @bad) 0 1)))))

@@ -23,6 +23,7 @@ namespace planet::live
     flight &the_flight = *new flight(the_engine);
     std::vector<std::int16_t> &samples = *new std::vector<std::int16_t>;
     map the_map;
+    model &the_model = *new model(the_engine, the_map);
     std::string last_error;
   }
 
@@ -40,6 +41,7 @@ namespace planet::live
   }
 
   engine &synth() { return the_engine; }
+  model &shown() { return the_model; }
   flight &flying() { return the_flight; }
   map const &world() { return the_map; }
   char const *error() { return last_error.c_str(); }
@@ -117,7 +119,7 @@ namespace planet::live
 
     void run_window()
     {
-      window w(the_engine, ui_code);
+      window w(the_model, ui_code);
       bool const ok = w.open("Planet Synth", 960, 600);
       if(ok)
       {

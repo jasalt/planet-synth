@@ -5,6 +5,7 @@
 #include "planet/engine.hpp"
 #include "planet/flight.hpp"
 #include "planet/map.hpp"
+#include "planet/model.hpp"
 #include "planet/window.hpp"
 
 namespace planet::live
@@ -22,8 +23,9 @@ namespace planet::live
   // The audio callback, for tests that render without a driver.
   void source(float *out, int n);
 
-  // The window has its own thread. ui_code draws it and can be replaced at any
-  // time.
+  // The window has its own thread. Load the map before opening it. ui_code
+  // draws it and can be replaced at any time.
+  model &shown();
   extern std::atomic<draw_fn> ui_code;
   bool open_window(); // waits until it is open; see error()
   void close_window();

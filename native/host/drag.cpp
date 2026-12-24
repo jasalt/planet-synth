@@ -5,6 +5,10 @@
 #include <X11/Xlib.h>
 #include <unistd.h>
 
+#include <algorithm>
+#include <fstream>
+#include <iterator>
+
 namespace planet::test
 {
   bool drag(std::uintptr_t target, int x, int y0, int y1)
@@ -34,5 +38,12 @@ namespace planet::test
     send(ButtonRelease, y1, Button1Mask);
     XCloseDisplay(d);
     return true;
+  }
+
+  bool same_file(char const *a, char const *b)
+  {
+    std::ifstream x(a, std::ios::binary), y(b, std::ios::binary);
+    using it = std::istreambuf_iterator<char>;
+    return x && y && std::equal(it(x), it(), it(y), it());
   }
 }

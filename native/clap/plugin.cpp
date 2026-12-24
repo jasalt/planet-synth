@@ -24,7 +24,9 @@ namespace
     clap_host_t const *host{};
     planet::engine synth;
     // Main thread only.
-    planet::window window{ synth, ui_code };
+    planet::map world; // none yet
+    planet::model shown{ synth, world };
+    planet::window window{ shown, ui_code };
     uint32_t width{ 960 }, height{ 600 };
     clap_host_timer_support_t const *timers{};
     clap_id timer{ CLAP_INVALID_ID };

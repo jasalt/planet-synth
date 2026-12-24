@@ -1,14 +1,13 @@
 // The user interface, the same in the standalone app and the plugin.
 #pragma once
 
-#include "planet/engine.hpp"
+#include "planet/model.hpp"
 #include "planet/window.hpp"
 
 #include <imgui.h>
 
 #include <cmath>
-#include <cstdint>
-#include <vector>
+#include <algorithm>
 
 namespace planet
 {
@@ -45,25 +44,22 @@ namespace planet
     return v != before;
   }
 
-  // Placeholder until the terrain view: a Morph knob and a moving picture.
-  inline void draw_ui(window &w, engine &synth)
+  inline void draw_ui(window &w, model &m)
   {
+    palette const &c = *m.colours.load(std::memory_order_acquire);
     ImGui::SetNextWindowPos(ImVec2(0, 0));
     ImGui::SetNextWindowSize(ImGui::GetIO().DisplaySize);
     ImGui::Begin("main", nullptr, ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoBackground);
-    constexpr int columns = 160, lines = 60;
-    static thread_local std::vector<std::uint32_t> px(columns * lines);
-    for(int y = 0; y < lines; ++y)
-      for(int x = 0; x < columns; ++x)
-      {
-        float const h = std::sin(x * 0.09f + w.frames * 0.05f) + std::sin(y * 0.2f - w.frames * 0.03f);
-        auto const v = std::uint32_t(60 + 45 * (h + 2));
-        px[y * columns + x] = 0xFF000000u | (v / 4) << 16 | (v / 2) << 8 | v;
-      }
     float const wide = ImGui::GetContentRegionAvail().x;
-    w.image(px.data(), columns, lines, wide, wide * lines / columns);
-    float v = synth.get(morph);
-    if(knob("Morph", v, 0, 1, 0)) synth.set(morph, v);
+    if(m.world)
+    {
+      m.view_code.load(std::memory_order_acquire)(m.terrain, m.world, strip_of(m.synth), m.synth.get(morph), c);
+      picture const &p = m.terrain;
+      w.image(p.pixels.data(), p.columns, p.lines, wide, wide * p.lines / p.columns);
+    }
+    else ImGui::Dummy(ImVec2(wide, wide * m.terrain.lines / m.terrain.columns));
+    float v = m.synth.get(morph);
+    if(knob("Morph", v, 0, 1, 0)) m.synth.set(morph, v);
     ImGui::End();
   }
 }

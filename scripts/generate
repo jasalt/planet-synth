@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
-# Write native/planet/params.hpp from src/planet/params.jank. Run inside
-# `nix develop`. Needs no libplanet.so, so it works when the header is broken.
+# Write native/planet/{params,palette}.hpp from the tables in src/planet. Run inside
+# `nix develop`. Needs no libplanet.so, so it works when a header is broken.
 set -euo pipefail
 cd "$(dirname "$0")/.."
-exec "$JANK" --module-path src run-main planet.params
+"$JANK" --module-path src run-main planet.params
+"$JANK" --module-path src run-main planet.palette

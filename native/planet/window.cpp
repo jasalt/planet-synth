@@ -2,8 +2,6 @@
 #define PUGL_STATIC
 #include "planet/window.hpp"
 
-#include "planet/engine.hpp"
-
 #include <backends/imgui_impl_opengl3.h>
 #include <imgui.h>
 #include <pugl/gl.h>
@@ -176,7 +174,7 @@ namespace planet
     last = now;
     ImGui_ImplOpenGL3_NewFrame();
     ImGui::NewFrame();
-    if(draw_fn const f = code.load(std::memory_order_acquire)) f(*this, synth);
+    if(draw_fn const f = code.load(std::memory_order_acquire)) f(*this, shown);
     ImGui::Render();
     glViewport(0, 0, width, height);
     glClearColor(0.04f, 0.03f, 0.03f, 1);

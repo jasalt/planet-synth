@@ -13,16 +13,16 @@ struct PuglViewImpl;
 
 namespace planet
 {
-  struct engine;
+  struct model;
   struct window;
 
   // Draws one frame with ImGui calls. The current ImGui context, display size
   // and OpenGL context are set up already.
-  using draw_fn = void (*)(window &w, engine &synth);
+  using draw_fn = void (*)(window &w, model &m);
 
   struct window
   {
-    window(engine &synth, std::atomic<draw_fn> const &code) : synth(synth), code(code) {}
+    window(model &shown, std::atomic<draw_fn> const &code) : shown(shown), code(code) {}
     ~window() { close(); }
     window(window const &) = delete;
 
@@ -56,7 +56,7 @@ namespace planet
   private:
     void draw();
 
-    engine &synth;
+    model &shown;
     std::atomic<draw_fn> const &code;
     PuglWorldImpl *world{ nullptr };
     PuglViewImpl *view{ nullptr };
