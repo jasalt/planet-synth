@@ -9,3 +9,4 @@
 target/
 maps/*.i16
 .nrepl-port
+/tmp/

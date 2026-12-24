@@ -6,7 +6,7 @@ data. You fly over the terrain, and the strip of land beneath you is the sound.
 It is developed as a standalone app from the ClojureNative (Cljn) REPL and
 exported as a CLAP plugin that uses the same C++ sound, terrain and UI code.
 
-Status: planned, nothing built. Background discussion is in [idea.md](idea.md).
+Status: steps 1 and 2 done; task status is in beads (`bd ready`). Background discussion is in [idea.md](idea.md).
 
 ## Decisions
 
@@ -189,6 +189,17 @@ Save a wavetable image and a settings file with each terrain file.
 - Choose the phase alignment method, and whether to keep the control.
 - Choose per-row or per-bank normalisation, and the export map size.
 
+**Outcome (2026-12-24):** continue; the user found the sound OK for now. The
+rest was chosen from measurements, not by ear, so it is open to change:
+
+- Phase alignment stays as an off/on control, off by default. On means best
+  match: aligning by fundamental changed the table most between ticks (worst
+  0.185, against 0.056 off and 0.062 best match) and lost most level between
+  rows (0.56, against 0.70 and 0.78).
+- Gain is per row, which holds the level steady while morphing.
+- The plugin embeds 64 pixels/degree: 1.5% RMS difference at 1 degree width and
+  under 0.5% at 8 degrees. The standalone keeps 128.
+
 ### 2B. Window test
 
 Independent of 2A. Show one ImGui knob and one changing texture through Pugl:
@@ -206,6 +217,10 @@ Independent of 2A. Show one ImGui knob and one changing texture through Pugl:
 **Decision:** if OpenGL fails only in the JIT, use a software rasteriser for
 ImGui's triangles. If embedding fails, try raw Xlib. The sound code is
 unaffected in both cases.
+
+**Outcome (2026-12-24):** no fallback needed. Hardware OpenGL works in the JIT
+process, and the user confirmed the window in Bitwig: drag, close and reopen,
+two instances and cloning.
 
 ### 3. Live flight
 
