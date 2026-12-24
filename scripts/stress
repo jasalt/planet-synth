@@ -1,0 +1,7 @@
+#!/usr/bin/env bash
+# Fly for 10 minutes (or the given seconds) and check for clicks and xruns.
+# Silent. Run inside `nix develop`.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+source scripts/env.sh
+exec "$JANK" "${jank_flags[@]}" --module-path "$module_path" run-main planet.stress -- "$@"

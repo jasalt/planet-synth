@@ -1,0 +1,63 @@
+(ns planet.stress
+  "Long flight with held notes on the real audio device, which gets silence.
+   Not part of run-tests: scripts/stress [seconds]"
+  (:require [planet.audio :as audio]
+            [planet.core :as planet]
+            [planet.ui :as ui])
+  (:include "planet/stress.hpp" "unistd.h" "cmath" "cstdlib"))
+
+(defn- wave [x] (cpp/std.sin (cpp/cast cpp/double x)))
+(defn- clicks [] (cpp/.load (cpp/& cpp/planet.stress.clicks)))
+
+(defn- fly-for!
+  "Fly for some seconds from time `from`, calling (each-second!) every second."
+  [from seconds each-second!]
+  (dotimes [i (int (* 100 seconds))]
+    (let [t (+ from (/ i 100.0))]
+      ;; Up to about 2 degrees/s, over the whole flight area.
+      (planet/fly! {:lat (+ -8 (* 7.9 (wave (* 0.13 t))))
+                    :lon (+ 300 (* 21 (wave (* 0.071 t))))
+                    :heading (mod (* 7 t) 360)
+                    :width (+ 6.5 (* 5.4 (wave (* 0.05 t))))
+                    :length (+ 5 (* 4.4 (wave (* 0.083 t))))
+                    :morph (+ 0.5 (* 0.5 (wave (* 0.3 t))))
+                    :tilt (+ -0.8 (* 0.2 (wave (* 0.021 t)))) ; dark, so that clicks stand out
+                    :align (odd? (quot (int t) 60))})
+      (when (= 50 (mod i 100)) (each-second!))
+      (cpp/usleep (cpp/int 10000)))))
+
+(defn- found-of
+  "How many of 60 added jumps of this size the detector finds in flight."
+  [size]
+  (let [before (clicks)]
+    (fly-for! 0 60 #(cpp/.store (cpp/& cpp/planet.stress.inject) (cpp/cast cpp/float size)))
+    (- (clicks) before)))
+
+(defn -main [& args]
+  (let [seconds (cpp/std.atoi (cpp/.c_str (cpp/cast cpp/std.string (str (or (first args) "600")))))]
+    (println "driver" (planet/start! {}) "seconds" seconds)
+    (cpp/planet.stress.attach)
+    (ui/open!)
+    (doseq [n [33 45 52 57]] (planet/note-on! n))
+    (cpp/usleep (cpp/int 1500000))
+    (audio/reset-stats!)
+    (fly-for! 0 seconds (fn [] nil))
+    (let [r {:clicks (clicks)
+             :worst-step (cpp/.load (cpp/& cpp/planet.stress.worst))
+             :windows (cpp/.load (cpp/& cpp/planet.stress.windows))
+             :silent (cpp/.load (cpp/& cpp/planet.stress.silent))
+             :not-finite (cpp/.load (cpp/& cpp/planet.stress.bad))
+             :peak (cpp/.load (cpp/& cpp/planet.stress.loudest))}
+          stats (audio/stats)
+          flight (planet/flight-stats)]
+      (println (pr-str stats))
+      (println (pr-str flight))
+      (println (pr-str r))
+      ;; A jump of a tenth of the peak level, and smaller ones for information.
+      (let [large (found-of (* 0.1 (:peak r)))
+            small (found-of (* 0.03 (:peak r)))]
+        (println "added jumps found, of 60: at 10% of peak" large ", at 3%" small)
+        (if (and (>= large 57) (zero? (:clicks r)) (zero? (:xruns stats)) (zero? (:silent r)) (zero? (:not-finite r))
+                 (zero? (:late flight)) (< (:max-build-ms flight) 33))
+          (do (println "stress passed") (cpp/exit 0))
+          (do (println "stress FAILED") (cpp/exit 1)))))))
