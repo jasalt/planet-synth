@@ -1,5 +1,6 @@
 (ns planet.clap-test
-  "Build the plugin, play it in the test host, and compare it with the engine."
+  "Build the plugin, play it in the test host and compare it with the engine,
+   then open its window in a host window (needs a display)."
   (:require [clojure.string :as str])
   (:include "planet/clap_checks.hpp" "cstdlib"))
 
@@ -16,8 +17,9 @@
   (sh! "scripts/build-clap > target/build-clap.log 2>&1 || { cat target/build-clap.log; false; }")
   (spit "target/clap-test.txt" (str (str/join "\n" script) "\n"))
   (sh! "target/clap-host target/planet-synth.clap target/clap-test.txt target/clap-test.f32 > target/clap-host.log")
+  (sh! "target/clap-gui-host target/planet-synth.clap > target/clap-gui.log 2>&1 || { cat target/clap-gui.log; false; }")
   (let [log (slurp "target/clap-host.log")]
     (if (and (zero? (cpp/planet.test.clap_checks "target/clap-test.f32"))
              (str/includes? log "audio-ports 1 note-ports 1"))
-      (println "clap plugin builds, is portable and matches the engine passed")
+      (println "clap plugin builds, is portable and matches the engine, and its windows embed passed")
       (do (println log) (cpp/exit 1)))))

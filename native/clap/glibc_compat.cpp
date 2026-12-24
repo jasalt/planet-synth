@@ -36,3 +36,36 @@ PLANET_HIDDEN unsigned long long __isoc23_strtoull(char const *s, char **e, int 
 {
   return std::strtoull(s, e, b);
 }
+
+// ImGui, its OpenGL loader and Pugl use functions that newer glibc gave new
+// symbol versions: sqrtf, acosf and atan2f (2.43), fmodf (2.38) and dl* (2.34, moved from
+// libdl). Hidden definitions here forward to the original x86-64 versions.
+#include <immintrin.h>
+
+PLANET_HIDDEN float sqrtf(float x) { return _mm_cvtss_f32(_mm_sqrt_ss(_mm_set_ss(x))); }
+
+extern "C"
+{
+  float planet_old_fmodf(float, float);
+  float planet_old_atan2f(float, float);
+  float planet_old_acosf(float);
+  void *planet_old_dlopen(char const *, int);
+  void *planet_old_dlsym(void *, char const *);
+  int planet_old_dlclose(void *);
+  char *planet_old_dlerror();
+}
+__asm__(".symver planet_old_fmodf, fmodf@GLIBC_2.2.5");
+__asm__(".symver planet_old_atan2f, atan2f@GLIBC_2.2.5");
+__asm__(".symver planet_old_acosf, acosf@GLIBC_2.2.5");
+__asm__(".symver planet_old_dlopen, dlopen@GLIBC_2.2.5");
+__asm__(".symver planet_old_dlsym, dlsym@GLIBC_2.2.5");
+__asm__(".symver planet_old_dlclose, dlclose@GLIBC_2.2.5");
+__asm__(".symver planet_old_dlerror, dlerror@GLIBC_2.2.5");
+
+PLANET_HIDDEN float fmodf(float x, float y) { return planet_old_fmodf(x, y); }
+PLANET_HIDDEN float atan2f(float y, float x) { return planet_old_atan2f(y, x); }
+PLANET_HIDDEN float acosf(float x) { return planet_old_acosf(x); }
+PLANET_HIDDEN void *dlopen(char const *file, int mode) { return planet_old_dlopen(file, mode); }
+PLANET_HIDDEN void *dlsym(void *lib, char const *name) { return planet_old_dlsym(lib, name); }
+PLANET_HIDDEN int dlclose(void *lib) { return planet_old_dlclose(lib); }
+PLANET_HIDDEN char *dlerror() { return planet_old_dlerror(); }

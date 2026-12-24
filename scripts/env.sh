@@ -30,4 +30,5 @@ fi
 jank_flags=(-O2 -I "$root/native" -I "$root/test" "${gui_flags[@]}" -L "$root/target" -lplanet)
 module_path=$root/src:$root/test
 export LIBGL_DRIVERS_PATH=$PLANET_MESA/lib/dri
-export LD_LIBRARY_PATH=$root/target:$PLANET_MESA/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}
+# The plugin has no RUNPATH, so test hosts need libGL and libX11 from here.
+export LD_LIBRARY_PATH=$root/target:$PLANET_MESA/lib:$(pkg-config --variable=libdir gl):$(pkg-config --variable=libdir x11)${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}

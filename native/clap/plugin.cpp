@@ -1,7 +1,9 @@
 // CLAP wrapper around the shared engine. No ClojureNative at runtime.
-// Adapted from jank-synth 91e4163. It has no map, parameters or window yet and
-// plays the engine's test tone.
+// Adapted from jank-synth 91e4163. It has no map or parameters yet and plays
+// the engine's test tone.
 #include "planet/engine.hpp"
+#include "planet/ui.hpp"
+#include "planet/window.hpp"
 
 #include <clap/clap.h>
 
@@ -11,13 +13,27 @@
 
 namespace
 {
+  std::atomic<planet::draw_fn> const ui_code{ &planet::draw_ui };
+
   struct plugin
   {
     clap_plugin_t clap{};
     clap_host_t const *host{};
     planet::engine synth;
+    // Main thread only.
+    planet::window window{ synth, ui_code };
+    uint32_t width{ 960 }, height{ 600 };
+    clap_host_timer_support_t const *timers{};
+    clap_id timer{ CLAP_INVALID_ID };
 
     plugin() { synth.voice_code = &planet::test_tone; }
+
+    void close_window()
+    {
+      if(timer != CLAP_INVALID_ID) timers->unregister_timer(host, timer);
+      timer = CLAP_INVALID_ID;
+      window.close();
+    }
 
     void note_off(int key)
     {
@@ -116,9 +132,92 @@ namespace
   }
   clap_plugin_note_ports_t const note_ports = { notes_count, notes_get };
 
+  // The window: X11, embedded in the host's. The host's timer drives it, so all
+  // of it runs on the main thread.
+  bool g_supported(clap_plugin_t const *c, char const *api, bool floating)
+  {
+    return self(c).timers && !floating && !std::strcmp(api, CLAP_WINDOW_API_X11);
+  }
+  bool g_preferred(clap_plugin_t const *, char const **api, bool *floating)
+  {
+    *api = CLAP_WINDOW_API_X11;
+    *floating = false;
+    return true;
+  }
+  bool g_create(clap_plugin_t const *c, char const *api, bool floating) { return g_supported(c, api, floating); }
+  void g_destroy(clap_plugin_t const *c) { self(c).close_window(); }
+  bool g_scale(clap_plugin_t const *, double) { return false; }
+  bool g_size(clap_plugin_t const *c, uint32_t *w, uint32_t *h)
+  {
+    *w = self(c).width;
+    *h = self(c).height;
+    return true;
+  }
+  bool g_can_resize(clap_plugin_t const *) { return true; }
+  bool g_hints(clap_plugin_t const *, clap_gui_resize_hints_t *h)
+  {
+    *h = { true, true, false, 0, 0 };
+    return true;
+  }
+  bool g_adjust(clap_plugin_t const *, uint32_t *w, uint32_t *h)
+  {
+    *w = std::clamp(*w, 320u, 4096u);
+    *h = std::clamp(*h, 200u, 4096u);
+    return true;
+  }
+  bool g_set_size(clap_plugin_t const *c, uint32_t w, uint32_t h)
+  {
+    g_adjust(c, &w, &h);
+    self(c).width = w;
+    self(c).height = h;
+    self(c).window.resize(int(w), int(h));
+    return true;
+  }
+  bool g_parent(clap_plugin_t const *c, clap_window_t const *parent)
+  {
+    auto &p = self(c);
+    p.close_window();
+    if(!p.window.open("Planet Synth", int(p.width), int(p.height), parent->x11))
+    {
+      std::fprintf(stderr, "planet-synth: no window: %s\n", p.window.error());
+      return false;
+    }
+    return p.timers->register_timer(p.host, 16, &p.timer);
+  }
+  bool g_transient(clap_plugin_t const *, clap_window_t const *) { return false; }
+  void g_title(clap_plugin_t const *, char const *) {}
+  bool g_show(clap_plugin_t const *c)
+  {
+    self(c).window.show();
+    return self(c).window.is_open();
+  }
+  bool g_hide(clap_plugin_t const *c)
+  {
+    self(c).window.hide();
+    return true;
+  }
+  clap_plugin_gui_t const gui = { g_supported, g_preferred, g_create, g_destroy, g_scale,
+                                  g_size, g_can_resize, g_hints, g_adjust, g_set_size,
+                                  g_parent, g_transient, g_title, g_show, g_hide };
+
+  void t_tick(clap_plugin_t const *c, clap_id id)
+  {
+    if(id == self(c).timer) self(c).window.update(0);
+  }
+  clap_plugin_timer_support_t const timer_support = { t_tick };
+
   // ---- plugin ----
-  bool p_init(clap_plugin_t const *) { return true; }
-  void p_destroy(clap_plugin_t const *c) { delete &self(c); }
+  bool p_init(clap_plugin_t const *c)
+  {
+    auto &p = self(c);
+    p.timers = static_cast<clap_host_timer_support_t const *>(p.host->get_extension(p.host, CLAP_EXT_TIMER_SUPPORT));
+    return true;
+  }
+  void p_destroy(clap_plugin_t const *c)
+  {
+    self(c).close_window();
+    delete &self(c);
+  }
   bool p_activate(clap_plugin_t const *c, double rate, uint32_t, uint32_t)
   {
     self(c).synth.sample_rate = float(rate);
@@ -134,6 +233,8 @@ namespace
   {
     if(!std::strcmp(id, CLAP_EXT_AUDIO_PORTS)) return &audio_ports;
     if(!std::strcmp(id, CLAP_EXT_NOTE_PORTS)) return &note_ports;
+    if(!std::strcmp(id, CLAP_EXT_GUI)) return &gui;
+    if(!std::strcmp(id, CLAP_EXT_TIMER_SUPPORT)) return &timer_support;
     return nullptr;
   }
   void p_main_thread(clap_plugin_t const *) {}

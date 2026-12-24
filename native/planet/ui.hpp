@@ -23,7 +23,10 @@ namespace planet
     ImGui::InvisibleButton("knob", ImVec2(w, 2 * radius + 4 + text.y));
     float const before = v;
     ImGuiIO const &io = ImGui::GetIO();
-    if(ImGui::IsItemActive()) v -= io.MouseDelta.y * (high - low) / (io.KeyShift ? 1500.0f : 150.0f);
+    // One frame can hold the last movement and the release, or the movement
+    // towards the knob and the press.
+    if((ImGui::IsItemActive() && !ImGui::IsItemActivated()) || ImGui::IsItemDeactivated())
+      v -= io.MouseDelta.y * (high - low) / (io.KeyShift ? 1500.0f : 150.0f);
     if(ImGui::IsItemHovered() && ImGui::IsMouseDoubleClicked(0)) v = initial;
     v = std::clamp(v, low, high);
 

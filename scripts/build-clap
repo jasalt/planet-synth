@@ -4,19 +4,28 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 [[ -n ${PLANET_NIX_ENV:-} ]] || { echo "build-clap: run inside 'nix develop'" >&2; exit 1; }
+root=$PWD
 mkdir -p target
-flags=(-std=c++20 -O2 -Wall -Wextra -I native $(pkg-config --cflags clap))
+source scripts/build-gui
+flags=(-std=c++20 -O2 -Wall -Wextra -I native "${gui_flags[@]}" $(pkg-config --cflags clap gl x11))
 
 # To load in hosts with an older glibc (Flatpak Bitwig): the classic TLS
 # dialect, no __isoc23_* imports (glibc_compat.cpp), and no RUNPATH into the
 # Nix store. libstdc++ stays dynamic, because the static one needs new glibc
-# symbols.
+# symbols. ImGui and Pugl stay private to the plugin (--exclude-libs), as a
+# host or another plugin may contain other versions.
 out=target/planet-synth.clap
-clang++ "${flags[@]}" -fPIC -shared -fvisibility=hidden -mtls-dialect=gnu -Wl,--no-undefined \
-  native/clap/plugin.cpp native/clap/glibc_compat.cpp -o "$out.tmp"
+clang++ "${flags[@]}" -fPIC -shared -fvisibility=hidden -mtls-dialect=gnu -Wl,--no-undefined -Wl,--exclude-libs,ALL \
+  native/clap/plugin.cpp native/planet/window.cpp native/clap/glibc_compat.cpp \
+  target/libgui.a $(pkg-config --libs gl x11) -ldl -o "$out.tmp"
 patchelf --remove-rpath "$out.tmp"
 mv -f "$out.tmp" "$out"
 clang++ "${flags[@]}" native/clap/test_host.cpp -ldl -o target/clap-host
+clang++ "${flags[@]}" -mtls-dialect=gnu native/clap/gui_host.cpp native/host/drag.cpp native/clap/glibc_compat.cpp \
+  $(pkg-config --libs x11) -ldl -o target/clap-gui-host
+# The same for running inside Flatpak, where the Nix store is missing.
+patchelf --remove-rpath --set-interpreter /lib64/ld-linux-x86-64.so.2 \
+  --output target/clap-gui-host-portable target/clap-gui-host
 
 newest=$(objdump -T "$out" | grep -oE 'GLIBC_2\.[0-9]+' | sort -uV | tail -1)
 [[ $(printf '%s\n' "$newest" GLIBC_2.32 | sort -V | tail -1) == GLIBC_2.32 ]] ||
@@ -25,3 +34,6 @@ if readelf -Vd "$out" | grep -E 'GNU2_TLS|RUNPATH|RPATH'; then
   echo "build-clap: not portable" >&2; exit 1
 fi
 echo "$out: $(stat -c %s "$out") bytes, $newest, $(objdump -T "$out" | grep -oE 'GLIBCXX_3[.0-9]+' | sort -uV | tail -1)"
+if objdump -T "$out" | grep -vF '*UND*' | grep -E 'ImGui|pugl'; then
+  echo "build-clap: exports GUI library symbols" >&2; exit 1
+fi
