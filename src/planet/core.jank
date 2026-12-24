@@ -1,0 +1,55 @@
+(ns planet.core
+  "Play planet-synth from the REPL.
+
+     (planet/start!)
+     (planet/note-on! 57)
+     (planet/live-voice! \"...C++...\")   ; replace the voice while it plays"
+  (:require [planet.audio :as audio])
+  (:include "host/live.hpp" "host/midi.hpp"))
+
+(def map-file "maps/mars-vm-128.i16")
+
+(defn load-map!
+  "Load the Mars map once."
+  []
+  (when-not (cpp/planet.live.load_map map-file)
+    (throw (ex-info (str (cpp/planet.live.error)) {:file map-file})))
+  :loaded)
+
+(defn elevation
+  "Height in metres at lat/lon (degrees north and east)."
+  [lat lon]
+  (load-map!)
+  (cpp/.at (cpp/planet.live.world) (cpp/cast cpp/double lat) (cpp/cast cpp/double lon)))
+
+(defn start!
+  "Start audio (options as planet.audio/start!) and play the synth on it."
+  ([] (start! {}))
+  ([opts]
+   (cpp/planet.live.attach)
+   (audio/start! opts)))
+
+(defn stop! [] (audio/stop!))
+
+(defn- send! [kind a b]
+  (cpp/planet.midi.send (cpp/cast cpp/int kind) (cpp/int 0) (cpp/cast cpp/int a) (cpp/cast cpp/int b))
+  nil)
+
+(defn note-on!
+  "Play MIDI note n; velocity 0..1."
+  ([n] (note-on! n 0.8))
+  ([n velocity] (send! 1 n (max 1 (int (* 127 velocity))))))
+(defn note-off! [n] (send! 2 n 0))
+(defn all-notes-off! [] (send! 3 123 0))
+
+(defn live-voice!
+  "Compile a new voice and switch to it at the next block. body is C++ with
+   v (planet::voice&), b (planet::block const&), out and n in scope; see
+   voice_fn in native/planet/engine.hpp."
+  [body]
+  (let [n (audio/next-version!)]
+    (audio/compile-cpp!
+     (str "#include \"host/live.hpp\"\n"
+          "namespace planet::" n " {\n"
+          "  inline void code(voice &v, block const &b, float *out, int n) {\n" body "\n  }\n"
+          "  static bool set = (live::synth().voice_code.store(&code), true);\n}"))))

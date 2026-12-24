@@ -1,0 +1,27 @@
+(ns planet.engine-test
+  "Shared engine offline, then live: the REPL voice is replaced while a note
+   plays on the null driver."
+  (:require [planet.audio :as audio]
+            [planet.core :as planet])
+  (:include "planet/engine_checks.hpp" "host/live.hpp" "unistd.h"))
+
+(defn- sleep-ms [ms] (cpp/usleep (cpp/cast cpp/int (* 1000 ms))))
+(defn- active [] (cpp/.active (cpp/planet.live.synth)))
+
+(defn -main [& _]
+  (let [bad (atom (cpp/planet.test.engine_checks))
+        check (fn [label ok] (when-not ok (swap! bad inc) (println "FAILED:" label)))]
+    (planet/start! {:driver :null})
+    (audio/reset-stats!)
+    (planet/note-on! 57)
+    (sleep-ms 100)
+    (check "note plays" (= 1 (active)))
+    (planet/live-voice! "for(int i = 0; i < n; ++i) out[i] += 0.2f; if(v.state == voice::released) v.state = voice::idle;")
+    (sleep-ms 100)
+    (check "note survives the new voice" (= 1 (active)))
+    (planet/note-off! 57)
+    (sleep-ms 50)
+    (check "new voice code is in use" (= 0 (active)))
+    (check "no xruns" (zero? (:xruns (audio/stats))))
+    (planet/stop!)
+    (if (zero? @bad) (println "engine notes, stealing, bend and live voice passed") (cpp/exit 1))))

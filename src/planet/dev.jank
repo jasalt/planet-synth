@@ -1,11 +1,11 @@
 (ns planet.dev
   "./dev: start audio and an nREPL server, then wait."
-  (:require [planet.audio :as audio]
+  (:require [planet.core :as planet]
             [jank.nrepl.server.core :as nrepl])
   (:include "unistd.h"))
 
 (defn -main [& args]
   @(nrepl/background-main)
-  (println "audio driver:" (audio/start! {:driver (if (some #{"--null"} args) :null :auto)}))
+  (println "audio driver:" (planet/start! {:driver (if (some #{"--null"} args) :null :auto)}))
   (while true
     (cpp/usleep (cpp/cast cpp/int 100000))))

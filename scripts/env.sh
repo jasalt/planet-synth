@@ -22,6 +22,6 @@ fi
 
 # -O2: jank's JIT defaults to -O0, which made an FFT about 9 times slower for
 # the same compile time.
-jank_flags=(-O2 -I "$root/native" -L "$root/target" -lplanet)
+jank_flags=(-O2 -I "$root/native" -I "$root/test" -L "$root/target" -lplanet)
 module_path=$root/src:$root/test
 export LD_LIBRARY_PATH=$root/target${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}
