@@ -1,0 +1,72 @@
+#!/usr/bin/env python3
+"""Download the Mars map: MOLA elevation, 24S-8N, 270-330E, 128 pixels/degree.
+
+Writes maps/mars-vm-128.i16: 4096 rows of 7680 little-endian int16 metres,
+north to south, west to east. Sample (r, c) is the centre of its pixel:
+latitude 8 - (r + 0.5) / 128, longitude 270 + (c + 0.5) / 128.
+
+Source: MGS MOLA MEGDR, MGS-M-MOLA-5-MEGDR-L3-V1.0, PDS Geosciences Node,
+tiles MEGT44N270HB and MEGT00N270HB (median topography). See maps/README.md.
+
+Only the needed rows are fetched (about 94 MB). Usage: scripts/fetch-map [--force]
+"""
+import array, hashlib, os, sys, urllib.request
+
+BASE = ("https://pds-geosciences.wustl.edu/mgs/mgs-m-mola-5-megdr-l3-v1/"
+        "mgsl_300x/meg128/")
+SRC_COLS, COLS = 11520, 7680
+# tile, first row, rows, sha256 of the fetched bytes
+PARTS = [
+    ("megt44n270hb.img", 4608, 1024,
+     "9c604968febac0578f0b1a65f822b5d717026fdff241d225bc004d2f7be1ae69"),
+    ("megt00n270hb.img", 0, 3072,
+     "68be38dfcbf3d2b5fa224f477ae43001d0b1d17b31d46e7a13237e92b3af9983"),
+]
+OUT_SHA = "465d5ac506319343cc8189326d1d2e1e9bdf5d91d42dce6d501ae4ed79f4591c"
+root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+out = os.path.join(root, "maps", "mars-vm-128.i16")
+
+
+def sha(b):
+    return hashlib.sha256(b).hexdigest()
+
+
+def fetch(name, first, rows, want):
+    size = SRC_COLS * 2
+    a, b = first * size, (first + rows) * size - 1
+    print(f"fetching {name} rows {first}..{first + rows - 1}", file=sys.stderr)
+    req = urllib.request.Request(BASE + name, headers={"Range": f"bytes={a}-{b}"})
+    with urllib.request.urlopen(req, timeout=120) as r:
+        if r.status != 206:
+            sys.exit(f"fetch-map: {name}: server ignored the range request")
+        data = r.read()
+    if sha(data) != want:
+        sys.exit(f"fetch-map: {name}: checksum mismatch, got {sha(data)}")
+    return data
+
+
+def main():
+    if os.path.exists(out) and "--force" not in sys.argv:
+        with open(out, "rb") as f:
+            if sha(f.read()) == OUT_SHA:
+                print(f"{out} is up to date")
+                return
+    crop = bytearray()
+    for part in PARTS:
+        data = fetch(*part)
+        for r in range(part[2]):
+            crop += data[r * SRC_COLS * 2:(r * SRC_COLS + COLS) * 2]
+    px = array.array("h", bytes(crop))
+    if sys.byteorder == "little":
+        px.byteswap()  # source is big-endian; the map is little-endian
+    data = px.tobytes()
+    if sha(data) != OUT_SHA:
+        sys.exit(f"fetch-map: crop checksum mismatch, got {sha(data)}")
+    os.makedirs(os.path.dirname(out), exist_ok=True)
+    with open(out + ".tmp", "wb") as f:
+        f.write(data)
+    os.replace(out + ".tmp", out)
+    print(f"wrote {out}: {COLS} x {len(px) // COLS}, {min(px)}..{max(px)} m")
+
+
+main()
