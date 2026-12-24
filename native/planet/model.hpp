@@ -18,7 +18,8 @@ namespace planet
     std::atomic<view_fn> view_code{ &draw_ridges };
     std::atomic<palette const *> colours{ &mars_colours };
     // Belongs to the window's thread.
-    picture terrain;
+    picture terrain, overview{ 240, 128, {}, {}, {} };
+    palette const *overview_colours{ nullptr }; // that it was drawn with
     // Where each parameter's control was drawn, for tests.
     std::atomic<int> control_x[param_count]{}, control_y[param_count]{};
 

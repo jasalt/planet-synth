@@ -116,9 +116,11 @@ namespace planet
     switch(e.type)
     {
       case PUGL_UNREALIZE:
-        if(texture) glDeleteTextures(1, &texture);
-        texture = 0;
-        texture_columns = texture_rows = 0;
+        for(texture &t : textures)
+        {
+          if(t.id) glDeleteTextures(1, &t.id);
+          t = {};
+        }
         ImGui_ImplOpenGL3_Shutdown();
         ImGui::DestroyContext(gui);
         gui = nullptr;
@@ -190,23 +192,24 @@ namespace planet
     ++frames;
   }
 
-  void window::image(std::uint32_t const *pixels, int columns, int rows, float w, float h)
+  void window::image(int slot, std::uint32_t const *pixels, int columns, int rows, float w, float h)
   {
-    if(!texture) glGenTextures(1, &texture);
-    glBindTexture(GL_TEXTURE_2D, texture);
+    texture &t = textures[slot];
+    if(!t.id) glGenTextures(1, &t.id);
+    glBindTexture(GL_TEXTURE_2D, t.id);
     glPixelStorei(GL_UNPACK_ALIGNMENT, 4);
     glPixelStorei(GL_UNPACK_ROW_LENGTH, 0);
-    if(columns != texture_columns || rows != texture_rows)
+    if(columns != t.columns || rows != t.rows)
     {
       glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
       glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
       glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, 0x812F); // CLAMP_TO_EDGE
       glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, 0x812F);
       glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, columns, rows, 0, GL_RGBA, GL_UNSIGNED_BYTE, pixels);
-      texture_columns = columns;
-      texture_rows = rows;
+      t.columns = columns;
+      t.rows = rows;
     }
     else glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, columns, rows, GL_RGBA, GL_UNSIGNED_BYTE, pixels);
-    ImGui::Image(ImTextureRef(ImTextureID(texture)), ImVec2(w, h));
+    ImGui::Image(ImTextureRef(ImTextureID(t.id)), ImVec2(w, h));
   }
 }

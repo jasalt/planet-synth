@@ -42,8 +42,31 @@ namespace planet
     return mix_colour(c.land[int(x)], c.land[int(x) + 1], x - std::floor(x), light);
   }
 
+  // The whole map from above, north up, lit from the west.
+  inline void draw_overview(picture &out, map const &m, palette const &c)
+  {
+    int const w = out.columns, h = out.lines;
+    double const step = m.cols / m.per_degree / w; // degrees per pixel
+    out.pixels.resize(std::size_t(w) * h);
+    for(int y = 0; y < h; ++y)
+    {
+      float before = 0;
+      for(int x = -1; x < w; ++x)
+      {
+        float v = 0;
+        for(int k = 0; k < 16; ++k)
+          v += m.at(m.north - (y + (k / 4 + 0.5) / 4) * step, m.west + (x + (k % 4 + 0.5) / 4) * step) / 16;
+        if(x >= 0) out.pixels[std::size_t(y) * w + x] = land_colour(c, v, std::clamp(0.7f + (v - before) / 1500, 0.35f, 1.2f));
+        before = v;
+      }
+    }
+  }
+
   // How much further away the front row is than the rear one.
   constexpr float view_depth = 1.7f;
+
+  // Where the row at y (0..1, rear to front) stands, as a share of the height.
+  inline float ridge_base(float y) { return 0.12f + 0.68f / (1 + view_depth * y); }
 
   inline void draw_ridges(picture &out, map const &m, strip const &s, float morph, palette const &c)
   {
@@ -77,7 +100,7 @@ namespace planet
     for(int r = 0; r < rows; ++r)
     {
       float const y = r / float(rows - 1), z = 1 + view_depth * y;
-      float const base = h * (0.12f + 0.68f / z), haze = 0.35f * y;
+      float const base = h * ridge_base(y), haze = 0.35f * y;
       float const *v = out.heights.data() + std::size_t(r) * w;
       int last = 0;
       for(int x = 0; x < w; ++x)

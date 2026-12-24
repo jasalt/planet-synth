@@ -9,8 +9,10 @@
 
 (defn- sleep-ms [ms] (cpp/usleep (cpp/cast cpp/int (* 1000 ms))))
 (defn- morph [] (cpp/.get (cpp/planet.live.synth) (cpp/cast cpp/int (params/index :morph))))
-(defn- drag! [x y0 y1]
-  (cpp/planet.test.drag (cpp/planet.live.window_id) (cpp/cast cpp/int x) (cpp/cast cpp/int y0) (cpp/cast cpp/int y1)))
+(defn- drag-to! [x0 y0 x1 y1]
+  (cpp/planet.test.drag (cpp/planet.live.window_id) (cpp/cast cpp/int x0) (cpp/cast cpp/int y0)
+                        (cpp/cast cpp/int x1) (cpp/cast cpp/int y1)))
+(defn- drag! [x y0 y1] (drag-to! x y0 x y1))
 
 (defn -main [& _]
   (let [bad (atom 0)
@@ -47,6 +49,31 @@
       (check "live palette" (not (same? morphed recoloured)))
       (check "live renderer" (not (same? recoloured inverted)))
       (check "view and palette restored" (same? morphed back)))
+    ;; Drag to fly. Heading east: right is south, so dragging the land right
+    ;; goes north, and dragging it down goes east.
+    (let [go! (fn [x0 y0 x1 y1]
+                (planet/fly! {:lat -8 :lon 300 :heading 90 :width 6 :length 8})
+                (sleep-ms 100)
+                (let [builds (:builds (planet/flight-stats))]
+                  (drag-to! x0 y0 x1 y1)
+                  (sleep-ms 100)
+                  (ui/screenshot! "target/ui-drag.bmp")
+                  [(planet/value :lat) (planet/value :lon) (> (:builds (planet/flight-stats)) builds)]))
+          near? (fn [a b] (< (abs (- a b)) 0.1))
+          [lat lon rebuilt] (go! 400 200 500 200)
+          _ (check (str "dragging right: " lat " " lon) (and (near? lat (+ -8 (* 6 1.1 (/ 100.0 944)))) (near? lon 300)))
+          _ (check "the sound follows the drag" rebuilt)
+          _ (check "and the view" (not (cpp/planet.test.same_file "target/ui-view-4.bmp" "target/ui-drag.bmp")))
+          [lat lon] (go! 400 200 400 250)
+          _ (check (str "dragging down flies forward: " lat " " lon) (and (near? lat -8) (< 301 lon 304)))
+          ;; The overview is 285 x 152 at (8, 440) and shows 270-330E, 8N-24S.
+          [lat lon] (go! 100 500 (+ 8 95) (+ 440 76))
+          _ (check (str "the overview goes to the pointer: " lat " " lon) (and (near? lat -8) (near? lon 290)))
+          [lat lon] (go! 100 500 290 442)]
+      (check (str "flight stays in its area: " lat " " lon) (and (= 0.0 lat) (= 322.0 lon)))
+      (planet/fly! {:lon 321})
+      (dotimes [_ 3] (drag-to! 400 100 400 400))
+      (check (str "also over the terrain: " (planet/value :lon)) (= 322.0 (planet/value :lon))))
     ;; Every parameter by mouse: 30 px up from its default.
     (doseq [{:keys [key default scale]} params/table]
       (planet/set! key default)

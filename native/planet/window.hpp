@@ -41,8 +41,9 @@ namespace planet
     char const *error() const { return message; }
 
     // Inside draw_fn: shows RGBA pixels (0xAABBGGRR), unfiltered, scaled to
-    // width x height.
-    void image(std::uint32_t const *pixels, int columns, int rows, float width, float height);
+    // width x height. Each picture in a frame needs its own slot.
+    static constexpr int slots = 2;
+    void image(int slot, std::uint32_t const *pixels, int columns, int rows, float width, float height);
 
     int width{ 0 }, height{ 0 };
     long frames{ 0 };
@@ -61,8 +62,12 @@ namespace planet
     PuglWorldImpl *world{ nullptr };
     PuglViewImpl *view{ nullptr };
     ImGuiContext *gui{ nullptr };
-    unsigned texture{ 0 };
-    int texture_columns{ 0 }, texture_rows{ 0 };
+    struct texture
+    {
+      unsigned id{ 0 };
+      int columns{ 0 }, rows{ 0 };
+    };
+    texture textures[slots];
     double last{ 0 };
     bool closing{ false };
     char const *message{ "" };

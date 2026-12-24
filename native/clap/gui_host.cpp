@@ -192,7 +192,7 @@ int main(int argc, char **argv)
     // The Morph knob is centred on (526, 536). End above the controls, as they
     // light up under the pointer.
     auto const a0 = knob(a), b0 = knob(b);
-    check(planet::test::drag(child(a), 526, 536, 420), "mouse events sent");
+    check(planet::test::drag(child(a), 526, 536, 526, 420), "mouse events sent");
     run({ &a, &b }, 400);
     check(!a0.empty() && knob(a) != a0, "the knob follows a drag");
     check(!b0.empty() && knob(b) == b0, "the other instance does not");

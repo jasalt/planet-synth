@@ -13,6 +13,14 @@
 
 namespace planet
 {
+  // Whether the last item is being dragged; MouseDelta is then the movement.
+  // One frame can hold the last movement and the release, or the movement
+  // towards the item and the press.
+  inline bool dragged()
+  {
+    return (ImGui::IsItemActive() && !ImGui::IsItemActivated()) || ImGui::IsItemDeactivated();
+  }
+
   // A rotary knob. Drag up or down (Shift: fine), double-click for the default.
   // With `wraps`, dragging past one end continues from the other. `text` is
   // shown under the label. Colours: ImGui's Text and FrameBg.
@@ -27,9 +35,7 @@ namespace planet
     ImGui::InvisibleButton("knob", ImVec2(w, 2 * radius + 4 + line * (*text ? 2 : 1)));
     float const before = v;
     ImGuiIO const &io = ImGui::GetIO();
-    // One frame can hold the last movement and the release, or the movement
-    // towards the knob and the press.
-    if((ImGui::IsItemActive() && !ImGui::IsItemActivated()) || ImGui::IsItemDeactivated())
+    if(dragged())
       v -= io.MouseDelta.y * (high - low) / (io.KeyShift ? 1500.0f : 150.0f);
     if(ImGui::IsItemHovered() && ImGui::IsMouseDoubleClicked(0)) v = initial;
     if(wraps && (v < low || v > high)) v -= (high - low) * std::floor((v - low) / (high - low));
@@ -109,6 +115,67 @@ namespace planet
       m.synth.set(i, x == initial ? p.initial : knob_value(p, x));
   }
 
+  // Drag the land: down flies forward, right flies left.
+  inline void drag_terrain(model &m, ImVec2 size)
+  {
+    ImGui::InvisibleButton("terrain", size);
+    ImVec2 const by = ImGui::GetIO().MouseDelta;
+    if(!dragged() || (by.x == 0 && by.y == 0)) return;
+    strip const s = strip_of(m.synth);
+    // The land follows the pointer sideways at the nearest row, and from the
+    // front row to the rear one over their distance on the screen.
+    double lat, lon;
+    locate(s, 0.5 - 1.1 * by.x / size.x, 0.5 + by.y / (size.y * (ridge_base(0) - ridge_base(1))), lat, lon);
+    m.synth.set(latitude, float(lat));
+    m.synth.set(longitude, float(lon));
+  }
+
+  // The whole map with the flight area and the scanned strip. Click or drag to
+  // go there.
+  inline void overview(window &w, model &m, palette const &c, ImVec2 size)
+  {
+    picture &p = m.overview;
+    if(m.overview_colours != &c)
+    {
+      draw_overview(p, m.world, c);
+      m.overview_colours = &c;
+    }
+    ImVec2 const at = ImGui::GetCursorScreenPos();
+    w.image(1, p.pixels.data(), p.columns, p.lines, size.x, size.y);
+    ImGui::SetCursorScreenPos(at);
+    ImGui::InvisibleButton("overview", size);
+    float const scale = float(size.x * m.world.per_degree / m.world.cols); // pixels per degree
+    if(ImGui::IsItemActive() || ImGui::IsItemDeactivated())
+    {
+      ImVec2 const to = ImGui::GetIO().MousePos;
+      m.synth.set(latitude, float(m.world.north - (to.y - at.y) / scale));
+      m.synth.set(longitude, float(m.world.west + (to.x - at.x) / scale));
+    }
+    ImDrawList &d = *ImGui::GetWindowDrawList();
+    auto place = [&](double lat, double lon) {
+      return ImVec2(at.x + float(lon - m.world.west) * scale, at.y + float(m.world.north - lat) * scale);
+    };
+    strip const s = strip_of(m.synth);
+    auto corner = [&](double x, double y) {
+      double lat, lon;
+      locate(s, x, y, lat, lon);
+      return place(lat, lon);
+    };
+    param_info const &lat = param_table[latitude], &lon = param_table[longitude];
+    d.PushClipRect(at, ImVec2(at.x + size.x, at.y + size.y), true);
+    d.AddRect(place(lat.high, lon.low), place(lat.low, lon.high), c.ink);
+    d.AddQuad(corner(0, 0), corner(1, 0), corner(1, 1), corner(0, 1), c.accent, 1.5f);
+    // The row that Morph plays.
+    float const y = m.synth.get(morph);
+    d.AddLine(corner(0, y), corner(1, y), c.accent, 1.5f);
+    // An arrow ahead of the front edge.
+    ImVec2 const front = corner(0.5, 1);
+    float const h = float(s.heading * M_PI / 180), ax = std::sin(h), ay = -std::cos(h);
+    d.AddTriangleFilled(ImVec2(front.x + 7 * ax, front.y + 7 * ay), ImVec2(front.x - 4 * ay, front.y + 4 * ax),
+                        ImVec2(front.x + 4 * ay, front.y - 4 * ax), c.accent);
+    d.PopClipRect();
+  }
+
   // The cycle that Morph selects.
   inline void draw_waveform(model &m, palette const &c, ImVec2 size)
   {
@@ -126,7 +193,7 @@ namespace planet
     d.AddPolyline(line, flight::shape_points, c.accent, 1.5f);
   }
 
-  // Terrain on top, waveform and knobs below. The window is at least 800 x 480.
+  // Terrain on top; overview, waveform and knobs below. The window is at least 800 x 480.
   inline void draw_ui(window &w, model &m)
   {
     constexpr float gap = 8, row = 2 * knob_radius + 36, controls = 460;
@@ -145,12 +212,22 @@ namespace planet
       p.lines = std::clamp(int(p.columns * high / wide), 40, 640);
       m.view_code.load(std::memory_order_acquire)(p, m.world, strip_of(m.synth), m.synth.get(morph), c);
       ImGui::SetCursorScreenPos(ImVec2(gap, gap));
-      w.image(p.pixels.data(), p.columns, p.lines, wide, high);
+      w.image(0, p.pixels.data(), p.columns, p.lines, wide, high);
+      ImGui::SetCursorScreenPos(ImVec2(gap, gap));
+      drag_terrain(m, ImVec2(wide, high));
     }
 
-    float const left = all.x - gap - controls;
-    ImGui::SetCursorScreenPos(ImVec2(gap, bottom));
-    draw_waveform(m, c, ImVec2(left - 2 * gap, 2 * row));
+    // The overview keeps the map's shape. In a narrow window it takes at most
+    // two thirds of the space.
+    float const left = all.x - gap - controls, room = left - 3 * gap;
+    float const across = std::min(2 * row * m.overview.columns / m.overview.lines, room * 2 / 3);
+    if(m.world)
+    {
+      ImGui::SetCursorScreenPos(ImVec2(gap, bottom));
+      overview(w, m, c, ImVec2(across, across * m.overview.lines / m.overview.columns));
+    }
+    ImGui::SetCursorScreenPos(ImVec2(2 * gap + across, bottom));
+    draw_waveform(m, c, ImVec2(room - across, 2 * row));
 
     // The table's groups, wrapped to a new line after five or more controls.
     float x = left, y = bottom;

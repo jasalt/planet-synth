@@ -5,7 +5,7 @@
 
 namespace planet::test
 {
-  // Drags the left button vertically in X11 window `target`.
-  bool drag(std::uintptr_t target, int x, int y0, int y1);
+  // Drags with the left button in X11 window `target`.
+  bool drag(std::uintptr_t target, int x0, int y0, int x1, int y1);
   bool same_file(char const *a, char const *b); // both exist, with equal contents
 }

@@ -11,11 +11,11 @@
 
 namespace planet::test
 {
-  bool drag(std::uintptr_t target, int x, int y0, int y1)
+  bool drag(std::uintptr_t target, int x0, int y0, int x1, int y1)
   {
     Display *d = XOpenDisplay(nullptr);
     if(!d) return false;
-    auto send = [&](int type, int y, unsigned state) {
+    auto send = [&](int type, int x, int y, unsigned state) {
       XEvent e{};
       e.type = type;
       if(type == MotionNotify)
@@ -32,10 +32,10 @@ namespace planet::test
       XFlush(d);
       usleep(40000);
     };
-    send(MotionNotify, y0, 0);
-    send(ButtonPress, y0, 0);
-    for(int i = 1; i <= 5; ++i) send(MotionNotify, y0 + (y1 - y0) * i / 5, Button1Mask);
-    send(ButtonRelease, y1, Button1Mask);
+    send(MotionNotify, x0, y0, 0);
+    send(ButtonPress, x0, y0, 0);
+    for(int i = 1; i <= 5; ++i) send(MotionNotify, x0 + (x1 - x0) * i / 5, y0 + (y1 - y0) * i / 5, Button1Mask);
+    send(ButtonRelease, x1, y1, Button1Mask);
     XCloseDisplay(d);
     return true;
   }
