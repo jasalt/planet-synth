@@ -1,4 +1,4 @@
-#include "planet/flight.hpp"
+#include "planet/links.hpp"
 #include <cassert>
 #include <cstdio>
 using namespace planet;
@@ -13,6 +13,11 @@ int main(int argc, char **argv)
   auto here = [](map m, destination d) { return m.at(northing(d.lat), d.lon); };
   float canyon = here(earth_tiles::select({}, nullptr), {});
   assert(canyon > 600 && canyon < 1200);
+  assert(earth_url({27.988f, -86.925f, 8}, strip{}) ==
+         "https://www.openstreetmap.org/?mlat=27.98800&mlon=-86.92500#map=10/27.98800/-86.92500");
+  assert(mars_url(strip{}) ==
+         "https://trek.nasa.gov/mars/#v=0.1&x=-71.00000&y=-9.50000&z=5&p=urn%3Aogc%3Adef%3Acrs%3AEPSG%3A%3A104905");
+  assert(degrees(-0.000001) == "0.00000" && degrees(-0.5) == "-0.50000");
   // Every landmark plays at full level without streaming.
   auto work = std::make_unique<scanner>();
   auto b = std::make_unique<bank>();

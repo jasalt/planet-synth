@@ -69,6 +69,9 @@ notes, patch and live code versions. Don't name a function like one in
 `planet.wavs/render!` renders a scene to `target/wavs`, with chosen live code
 versions if wanted: `(wavs/render! ["soft" scene] {:scanner soft :check? false})`.
 
+The link over the terrain opens the current place in your browser:
+OpenStreetMap for Earth, NASA's Mars Trek for Mars.
+
 In the window, drag the terrain or the overview map to fly. Drag knobs up and
 down (Shift: fine, double-click: default).
 

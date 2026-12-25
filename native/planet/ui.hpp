@@ -6,6 +6,7 @@
 
 #include <imgui.h>
 #include "planet/earth_ui.hpp"
+#include "planet/links.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -241,6 +242,21 @@ namespace planet
     d.AddText(ImVec2(at.x + 6, at.y + 4), c.accent, text);
   }
 
+  // A link to the place on a web map, with its top right corner at `corner`.
+  inline void map_link(model &m, palette const &c, ImVec2 corner)
+  {
+    bool const earth = m.flying.earth_mode;
+    char const *text = earth ? "Open in OpenStreetMap" : "Open in Mars Trek";
+    ImVec2 const size = ImGui::CalcTextSize(text), at(corner.x - size.x - 12, corner.y);
+    ImGui::GetWindowDrawList()->AddRectFilled(at, ImVec2(corner.x, at.y + size.y + 8), c.dim);
+    ImGui::SetCursorScreenPos(ImVec2(at.x + 6, at.y + 4));
+    ImGui::PushStyleColor(ImGuiCol_TextLink, c.ink);
+    if(ImGui::TextLink(text))
+      open_url(earth ? earth_url(m.flying.place(), strip_of(m.synth)) : mars_url(strip_of(m.synth)));
+    ImGui::PopStyleColor();
+    if(ImGui::IsItemHovered()) ImGui::SetTooltip("Opens this place in your web browser.\nThe website sees the coordinates.");
+  }
+
   // Terrain on top; overview, waveform and knobs below. The window is at least 800 x 480.
   inline void draw_ui(window &w, model &m)
   {
@@ -273,6 +289,8 @@ namespace planet
       else view(p, m.world, strip_of(m.synth), m.synth.get(morph), c);
       ImGui::SetCursorScreenPos(ImVec2(gap, top));
       w.image(0, p.pixels.data(), p.columns, p.lines, wide, high);
+      // Before the terrain, so that the link gets the clicks on it.
+      map_link(m, c, ImVec2(gap + wide - 8, top + 8));
       ImGui::SetCursorScreenPos(ImVec2(gap, top));
       drag_terrain(m, ImVec2(wide, high));
       if(coarse) coarse_notice(m.flying.tiles, c, ImVec2(gap + 8, top + 8));

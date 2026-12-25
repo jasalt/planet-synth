@@ -6,7 +6,7 @@
             [planet.palette :as palette]
             [planet.params :as params]
             [planet.ui :as ui])
-  (:include "host/live.hpp" "host/drag.hpp"))
+  (:include "host/live.hpp" "host/drag.hpp" "cstdlib"))
 
 (defn- morph [] (cpp/.get (cpp/planet.live.synth) (cpp/cast cpp/int (params/index :morph))))
 (defn- drag-to! [x0 y0 x1 y1]
@@ -14,7 +14,23 @@
                         (cpp/cast cpp/int x1) (cpp/cast cpp/int y1)))
 (defn- drag! [x y0 y1] (drag-to! x y0 x y1))
 
+(cpp/raw "#include <string>
+          namespace planet::ui_test
+          {
+            inline void use_stub() { setenv(\"PATH\", (std::string(\"target/stub:\") + getenv(\"PATH\")).c_str(), 1); }
+          }")
+
+(defn- click-link!
+  "Click the map link, and return the address that a stand-in xdg-open got."
+  []
+  (cpp/std.system "rm -f target/opened")
+  (drag! 900 54 54)
+  (sleep-ms 500)
+  (try (slurp "target/opened") (catch cpp/jank.runtime.object_ref _ "")))
+
 (defn -main [& _]
+  (cpp/std.system "mkdir -p target/stub && printf '#!/bin/sh\\nprintf %%s \"$1\" > target/opened\\n' > target/stub/xdg-open && chmod +x target/stub/xdg-open")
+  (cpp/planet.ui_test.use_stub)
   (planet/start! {:driver :null})
   (println "renderer:" (ui/open!))
   (sleep-ms 500)
@@ -84,11 +100,20 @@
       (check (str key " follows the mouse: " default " to " (planet/value key)) (> (planet/value key) (+ default 0.001)))
       (planet/set! key default)))
   (planet/set! :morph 0)
+  (planet/fly! {:lat -9.5 :lon 289 :width 8 :length 4})
+  (sleep-ms 100)
+  (let [url (click-link!)]
+    (check (str "Mars link: " url)
+           (= url "https://trek.nasa.gov/mars/#v=0.1&x=-71.00000&y=-9.50000&z=5&p=urn%3Aogc%3Adef%3Acrs%3AEPSG%3A%3A104905"))
+    (check "the link doesn't fly" (= [-9.5 289.0] [(planet/value :lat) (planet/value :lon)])))
   (drag! 35 18 18)
   (sleep-ms 150)
   (let [f (cpp/& (cpp/planet.live.flying))
         before (cpp/.load (cpp/.-lat f))]
     (check "Earth preset" (cpp/.load (cpp/.-earth_mode f)))
+    (let [url (click-link!)]
+      (check (str "Earth link: " url)
+             (= url "https://www.openstreetmap.org/?mlat=36.10000&mlon=-112.10000#map=10/36.10000/-112.10000")))
     ;; The terrain, the overview and the marker have their own colours.
     (let [shot! (fn [nm] (sleep-ms 150) (ui/screenshot! (str "target/earth" nm ".bmp")))
           same? (fn [a b] (cpp/planet.test.same_file (str a) (str b)))
