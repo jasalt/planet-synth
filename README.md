@@ -53,7 +53,7 @@ Toggle streaming off and on to retry. The PNG cache in
 app cache in Flatpak) has no size limit; remove it with the app closed if needed.
 `PLANET_TILES_URL` overrides the HTTPS Terrarium root, without a trailing slash.
 
-At the REPL, `(planet/fly! {:world :earth :lat 27.988 :lon 86.925 :zoom 10})`
+At the REPL, `(planet/fly! {:world :earth :lat 27.988 :lon 86.925 :zoom 8})`
 or `(planet/travel! :everest)` goes to Earth and `(planet/fly! {:world :mars})` returns. `(planet/state)` holds
 the world and place too. Streaming can only be allowed in the window.
 

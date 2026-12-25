@@ -70,7 +70,7 @@
                                                           #(planet/set! :lat (/ 0.0 0.0)) #(planet/fly! {:lat 1 :cutoff 1})]))
           _ (check "and stays" (near? 85 (planet/value :lat)))
           _ (check "unknown landmark" (refused? #(planet/travel! :atlantis)))
-          _ (check "landmark" (= [:earth 61.0 9] ((juxt :world :lat :zoom) (planet/travel! :fjords))))
+          _ (check "landmark" (= [:earth 61.0 7] ((juxt :world :lat :zoom) (planet/travel! :fjords))))
           earth (planet/state)]
       (planet/fly! mars)
       (check "back to Mars as it was" (= mars (planet/state)))

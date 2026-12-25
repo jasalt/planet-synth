@@ -10,11 +10,12 @@
 
 (def landmarks
   "In the order of the window's buttons. The first is where Earth starts. It must
-   be inside maps/canyon.png (zoom 8, x 48, y 100) to play offline."
+   be inside maps/canyon.png (zoom 8, x 48, y 100) to play offline. Zooms were
+   chosen for strong relief and a bright sound under the default strip."
   [{:key :grand-canyon :name "Grand Canyon" :lat 36.1 :lon -112.1 :zoom 8}
-   {:key :everest :name "Everest" :lat 27.988 :lon 86.925 :zoom 10}
-   {:key :mariana :name "Mariana" :lat 11.35 :lon 142.2 :zoom 10}
-   {:key :fjords :name "Fjords" :lat 61 :lon 6.7 :zoom 9}])
+   {:key :everest :name "Everest" :lat 27.988 :lon 86.925 :zoom 8}
+   {:key :mariana :name "Mariana" :lat 11.35 :lon 142.2 :zoom 6}
+   {:key :fjords :name "Fjords" :lat 61 :lon 6.7 :zoom 7}])
 
 (defn problems
   "What is wrong with landmarks, as a list of strings."

@@ -6,7 +6,7 @@
      (planet/fly! {:lat -9.5 :lon 289 :heading 90 :width 8})
      (planet/set! :morph 0.4)
      (planet/travel! :everest)
-     (planet/fly! {:world :earth :lat 27.988 :lon 86.925 :zoom 10})
+     (planet/fly! {:world :earth :lat 27.988 :lon 86.925 :zoom 8})
      (planet/state)
      (planet/live-scan! \"...C++...\")    ; replace the scanner while it plays
      (planet/live-voice! \"...C++...\")   ; replace the voice while it plays"

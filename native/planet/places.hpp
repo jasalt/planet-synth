@@ -20,8 +20,8 @@ namespace planet
   };
   inline constexpr landmark landmarks[] = {
     { "Grand Canyon", { 36.1f, -112.1f, 8 } },
-    { "Everest", { 27.988f, 86.925f, 10 } },
-    { "Mariana", { 11.35f, 142.2f, 10 } },
-    { "Fjords", { 61.0f, 6.7f, 9 } },
+    { "Everest", { 27.988f, 86.925f, 8 } },
+    { "Mariana", { 11.35f, 142.2f, 6 } },
+    { "Fjords", { 61.0f, 6.7f, 7 } },
   };
 }
