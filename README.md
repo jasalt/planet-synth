@@ -4,7 +4,7 @@ A synth whose wavetable is scanned from Mars or Earth elevation data. See
 [PLAN.md](PLAN.md) for the design; tasks are tracked with `bd`.
 
 ```sh
-nix develop            # shell with ClojureNative, PortAudio and ALSA
+nix develop            # shell with ClojureNative, PortAudio and (on Linux) ALSA
 scripts/fetch-map      # download the Mars map (94 MB, once)
 ./dev                  # sound and an nREPL server (port in .nrepl-port)
 ./run-tests            # all tests, or ./run-tests <name>
@@ -22,6 +22,11 @@ move the mouse pointer.
 env -u WAYLAND_DISPLAY GALLIUM_DRIVER=softpipe LIBGL_ALWAYS_SOFTWARE=1 \
   xvfb-run -a -s "-screen 0 1920x1200x24" ./run-tests
 ```
+
+On macOS (Apple silicon, with Xcode or its command line tools) the tests don't
+move the pointer, and skip dragging the wavetable to another program. The window
+runs on the main thread there, so a program of your own with a window must keep
+calling `planet::idle` (`native/host/idle.hpp`), as `./dev` does.
 
 At the REPL:
 
@@ -83,9 +88,10 @@ In the window, drag the terrain or the overview map to fly. Drag knobs up and
 down (Shift: fine, double-click: default).
 
 To install the plugin, close Bitwig and copy `target/planet-synth.clap` to
-`~/.clap/`.
+`~/.clap/`, or on macOS to `~/Library/Audio/Plug-Ins/CLAP/` (`cp -R`, as it is a
+folder there).
 
-The Nix flake expects a `clojurenative` checkout next to this directory.
+On Linux, the Nix flake expects a `clojurenative` checkout next to this directory.
 
 ## Earth
 
