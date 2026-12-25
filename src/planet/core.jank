@@ -153,7 +153,13 @@
   "Compile a new scanner and rebuild the wavetable with it. body is C++ with
    work (planet::scanner&), m (planet::map const&), s (planet::strip const&)
    and out (planet::bank&) in scope. It runs on the worker thread. If it doesn't
-   compile, this throws and the old one stays."
+   compile, this throws and the old one stays.
+
+   work.scan(m, s, out) is made of stages, which can be reordered, repeated or
+   mixed with changes to work.row(r), the spectrum of a row:
+     work.read(m, s, out); work.align(s.align); work.tilt(s.tilt);
+     work.level(s.gain, out); work.write(out);
+   Read first and write last. Without level, the result is far too loud."
   [body]
   (audio/live-code! "host/live.hpp" "scanner &work, map const &m, strip const &s, bank &out" body
                     "live::flying().code.store(&code)"))

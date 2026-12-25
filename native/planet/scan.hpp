@@ -56,8 +56,9 @@ namespace planet
     lon = s.longitude + ahead * std::sin(h) + right * std::cos(h);
   }
 
-  // Owns the working memory, so one scanner per thread. scan() does not
-  // allocate.
+  // Owns the working memory, so one scanner per thread. Nothing here allocates
+  // after construction. Live code can call the stages of scan() in another
+  // order; read comes first and write last.
   class scanner
   {
   public:
@@ -65,28 +66,56 @@ namespace planet
 
     void scan(map const &m, strip const &s, bank &out)
     {
+      read(m, s, out);
+      align(s.align);
+      tilt(s.tilt);
+      level(s.gain, out);
+      write(out);
+    }
+
+    static constexpr int harmonics = top_harmonic + 1; // index 0 is unused (DC)
+
+    // The spectrum of row r, for harmonics 1 to harmonics - 1.
+    cplx *row(int r) { return spectra.data() + std::size_t(r) * harmonics; }
+
+    void read(map const &m, strip const &s, bank &out)
+    {
       out.from = s;
-      for(int r = 0; r < rows; ++r) read(m, s, r, out);
-      if(s.align == alignment::fundamental) align_fundamental();
-      if(s.align == alignment::best_match) align_best_match();
-      apply_tilt(s.tilt);
+      for(int r = 0; r < rows; ++r) read_row(m, s, r, out);
+    }
+    void align(alignment a)
+    {
+      if(a == alignment::fundamental) align_fundamental();
+      if(a == alignment::best_match) align_best_match();
+    }
+    void tilt(float amount)
+    {
+      if(amount == 0) return;
+      for(int k = 1; k < harmonics; ++k)
+      {
+        float const g = std::pow(float(k), std::clamp(amount, -1.0f, 1.0f));
+        for(int r = 0; r < rows; ++r) row(r)[k] *= g;
+      }
+    }
+    void level(gain_mode mode, bank &out)
+    {
       for(int r = 0; r < rows; r += 2) synthesise(out, 0, r); // to measure peaks
-      normalise(s.gain, out);
+      normalise(mode, out);
+    }
+    void write(bank &out)
+    {
       for(int o = 0; o < octaves; ++o)
         for(int r = 0; r < rows; r += 2) synthesise(out, o, r);
     }
 
   private:
-    static constexpr int harmonics = top_harmonic + 1; // index 0 is unused (DC)
 
     fft big{ points };
     std::vector<cplx> spectra = std::vector<cplx>(std::size_t(rows) * harmonics);
     std::vector<cplx> work = std::vector<cplx>(points);
 
-    cplx *row(int r) { return spectra.data() + std::size_t(r) * harmonics; }
-
     // Heights, minus the slope between the two ends and the mean, to spectrum.
-    void read(map const &m, strip const &s, int r, bank &out)
+    void read_row(map const &m, strip const &s, int r, bank &out)
     {
       float *h = out.heights.data() + std::size_t(r) * points;
       double const y = r / double(rows - 1);
@@ -133,16 +162,6 @@ namespace planet
         double const l = work[(i + points - 1) % points].real(), m = best->real();
         double const n = work[(i + 1) % points].real(), curve = l - 2 * m + n;
         shift(r, (i + (curve < 0 ? 0.5 * (l - n) / curve : 0.0)) / points);
-      }
-    }
-
-    void apply_tilt(float tilt)
-    {
-      if(tilt == 0) return;
-      for(int k = 1; k < harmonics; ++k)
-      {
-        float const g = std::pow(float(k), std::clamp(tilt, -1.0f, 1.0f));
-        for(int r = 0; r < rows; ++r) row(r)[k] *= g;
       }
     }
 
