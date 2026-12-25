@@ -86,7 +86,22 @@
            [[:at {:lat -13.4 :lon 299}] [:mark "canyon"]] (hold a2 4))})
 
 (defn- set-param! [k v]
-  (cpp/planet.offline.set (cpp/cast cpp/int (params/index k)) (cpp/cast cpp/double v)))
+  (cpp/.set (cpp/.-synth (cpp/planet.offline.it)) (cpp/cast cpp/int (params/index k)) (cpp/cast cpp/float v)))
+
+(defn- note-on! [note]
+  (cpp/.note_on (cpp/.-synth (cpp/planet.offline.it)) (cpp/cast cpp/int note) (cpp/cast cpp/float 0.8)))
+
+(defn- note-off! [note]
+  (cpp/.note_off (cpp/.-synth (cpp/planet.offline.it)) (cpp/cast cpp/int note)))
+
+(defn- play-saw! []
+  (cpp/planet.offline.saw (cpp/.spare (cpp/planet.offline.it)))
+  (cpp/.use_spare (cpp/planet.offline.it)))
+
+(defn- seconds
+  "How much has been rendered."
+  []
+  (/ (cpp/.size (cpp/.-out (cpp/planet.offline.it))) 48000.0))
 
 (def ^:private align-index {:off 0 :fundamental 1 :best-match 2})
 
@@ -121,11 +136,11 @@
                 (wait! (/ 1 30.0)))
               (recur (rest steps) (merge strip b) marks))
         :wait (do (wait! a) (recur (rest steps) strip marks))
-        :on (do (cpp/planet.offline.note_on (cpp/cast cpp/int a) (cpp/cast cpp/double 0.8)) (recur (rest steps) strip marks))
-        :off (do (cpp/planet.offline.note_off (cpp/cast cpp/int a)) (recur (rest steps) strip marks))
-        :saw (do (cpp/planet.offline.play_saw) (recur (rest steps) strip marks))
+        :on (do (note-on! a) (recur (rest steps) strip marks))
+        :off (do (note-off! a) (recur (rest steps) strip marks))
+        :saw (do (play-saw!) (recur (rest steps) strip marks))
         :mark (do (picture-fn a)
-                  (recur (rest steps) strip (conj marks [(cpp/planet.offline.seconds) a]))))
+                  (recur (rest steps) strip (conj marks [(seconds) a]))))
       marks)))
 
 (defn render!
@@ -142,9 +157,9 @@
            marks (play! scene #(cpp/planet.offline.write_picture
                                  (cpp/cast cpp/std.string (str base "-" (str/replace % " " "-") ".bmp"))))
            peak (cpp/planet.offline.peak)
-           ends (concat (map first (rest marks)) [(cpp/planet.offline.seconds)])
+           ends (concat (map first (rest marks)) [(seconds)])
            result {:file (str base ".wav")
-                   :seconds (cpp/planet.offline.seconds)
+                   :seconds (seconds)
                    :peak peak
                    :fade-step (cpp/planet.offline.fade_step)
                    :repeatable? (= sum (cpp/planet.offline.checksum))

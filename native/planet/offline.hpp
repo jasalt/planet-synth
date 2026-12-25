@@ -203,13 +203,4 @@ namespace planet::offline
              { lat, lon, heading, width, length, float(tilt), alignment(align),
                per_bank ? gain_mode::per_bank : gain_mode::per_row });
   }
-  inline void play_saw()
-  {
-    saw(it().spare());
-    it().use_spare();
-  }
-  inline void set(int i, double v) { it().synth.set(i, float(v)); }
-  inline void note_on(int n, double velocity) { it().synth.note_on(n, float(velocity)); }
-  inline void note_off(int n) { it().synth.note_off(n); }
-  inline double seconds() { return double(it().out.size()) / rate; }
 }
