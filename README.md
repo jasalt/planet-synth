@@ -62,6 +62,13 @@ Scenes are data too: steps that jump, move, wait and play notes:
 (scene/stop!)
 ```
 
+After editing a namespace, `(require 'planet.core :reload)` keeps the sound, held
+notes, patch and live code versions. Don't name a function like one in
+`clojure.core`: jank then refuses to reload the namespace.
+
+`planet.wavs/render!` renders a scene to `target/wavs`, with chosen live code
+versions if wanted: `(wavs/render! ["soft" scene] {:scanner soft :check? false})`.
+
 In the window, drag the terrain or the overview map to fly. Drag knobs up and
 down (Shift: fine, double-click: default).
 

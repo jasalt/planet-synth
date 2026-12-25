@@ -151,7 +151,7 @@
         (cpp/usleep (cpp/cast cpp/int (* 1e6 (min left 0.02))))
         (recur)))))
 
-(defn- run! [events stop?]
+(defn- perform! [events stop?]
   (let [held (atom #{})]
     (try
       ;; Counting from the start, so that delays don't add up.
@@ -173,7 +173,7 @@
   "Compile what a scene calls while it plays, so that its first notes and moves
    aren't late."
   []
-  (doseq [f [run! sleep-until planet/fly! planet/note-on! planet/note-off! planet/state planet/world
+  (doseq [f [perform! sleep-until planet/fly! planet/note-on! planet/note-off! planet/state planet/world
              patch/problems patch/number @#'planet/send! @#'planet/param-index @#'planet/param-value
              @#'planet/earth-place @#'planet/visit!]]
     (cpp/planet.ready f)))
@@ -189,5 +189,5 @@
   (let [es (live-events scene (planet/state))
         stop? (atom false)]
     (ready!)
-    (reset! player {:stop? stop? :done (future (run! es stop?))})
+    (reset! player {:stop? stop? :done (future (perform! es stop?))})
     (duration scene)))

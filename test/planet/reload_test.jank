@@ -1,0 +1,32 @@
+(ns planet.reload-test
+  "Reloading the namespaces while the synth plays, as after editing a file."
+  (:require [planet.audio :as audio]
+            [planet.check :refer [check finish! sleep-ms]]
+            [planet.core :as planet]
+            [planet.live :as live]
+            [planet.scene :as scene])
+  (:include "host/live.hpp"))
+
+(defn -main [& _]
+  (planet/start! {:driver :null})
+  (planet/fly! {:lon 300 :tilt 0.5})
+  (planet/note-on! 45)
+  (let [half (planet/live-scan! "scan_strip(work, m, s, out); for(float &x : out.data) x *= 0.5f;")
+        before (planet/state)]
+    (scene/play! [[:on 57] [:wait 60]])
+    (sleep-ms 200)
+    (audio/reset-stats!)
+    (doseq [n '[planet.params planet.places planet.palette planet.patch planet.audio planet.live planet.core planet.scene planet.ui planet.wavs]]
+      (require n :reload))
+    (check "keeps playing" (and (audio/running?) (= 2 (cpp/.active (cpp/planet.live.synth)))))
+    (check "keeps the patch" (= before (planet/state)))
+    (check "keeps live code" (= half (live/current :scanner)))
+    (check "new versions get new numbers" (< (:id half) (:id (live/compile! :scanner "scan_strip(work, m, s, out);"))))
+    (check "undo still works" (= (live/builtin :scanner) (live/undo! :scanner)))
+    (check "knows the scene" (scene/playing?))
+    (scene/stop!)
+    (sleep-ms 600)
+    (check "and can stop it" (= 1 (cpp/.active (cpp/planet.live.synth))))
+    (check "no xruns" (zero? (:xruns (audio/stats)))))
+  (planet/stop!)
+  (finish! "reloading while playing"))
