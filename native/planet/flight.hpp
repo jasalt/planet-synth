@@ -20,8 +20,10 @@
 #include <mutex>
 #include <thread>
 
-#include <linux/futex.h>
-#include <sys/syscall.h>
+#ifdef __linux__
+  #include <linux/futex.h>
+  #include <sys/syscall.h>
+#endif
 #include <unistd.h>
 
 namespace planet
@@ -142,6 +144,7 @@ namespace planet
   private:
     enum : int { idle, wanted, ready };
 
+#ifdef __linux__
     static void futex_wait(std::atomic<int> &word, int value)
     {
       syscall(SYS_futex, reinterpret_cast<int *>(&word), FUTEX_WAIT_PRIVATE, value, nullptr, nullptr, 0);
@@ -151,6 +154,10 @@ namespace planet
       syscall(SYS_futex, reinterpret_cast<int *>(&word), FUTEX_WAKE_PRIVATE, INT_MAX, nullptr, nullptr, 0);
     }
     static_assert(sizeof(std::atomic<int>) == sizeof(int));
+#else
+    static void futex_wait(std::atomic<int> &word, int value) { word.wait(value); }
+    static void futex_wake(std::atomic<int> &word) { word.notify_all(); }
+#endif
 
     void ring()
     {
