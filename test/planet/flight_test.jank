@@ -4,9 +4,17 @@
             [planet.core :as planet])
   (:include "planet/flight_checks.hpp" "host/live.hpp" "cstdlib"))
 
-(defn- program! [nm flags]
+(def ^:private mac? (zero? (cpp/std.system "test $(uname) = Darwin")))
+
+(def ^:private xcode-clang
+  "ThreadSanitizer from Nix crashes at startup on macOS, even in an empty
+   program. Xcode's works, without Nix's settings but with its stb headers."
+  (str "stb=$(clang++ -E -x c++ -include stb/stb_image.h /dev/null | grep -m1 -o '/nix/store/[^\"]*/stb/stb_image.h') && "
+       "env -i PATH=/usr/bin:/bin HOME=\"$HOME\" /usr/bin/clang++ -isystem \"${stb%/stb/stb_image.h}\""))
+
+(defn- program! [compiler nm flags]
   (let [out (str "target/flight-" nm)
-        cmd (str "clang++ -std=c++20 -O2 -g -I native -I test " flags " test/planet/flight_realtime.cpp native/planet/earth.cpp native/planet/earth_data.S -ldl -o " out
+        cmd (str compiler " -std=c++20 -O2 -g -I native -I test " flags " test/planet/flight_realtime.cpp native/planet/earth.cpp native/planet/earth_data.S -ldl -o " out
                  " && " out " > " out ".log 2>&1")
         ok? (zero? (cpp/std.system (str cmd)))]
     (println nm (slurp (str out ".log")))
@@ -15,7 +23,9 @@
 (defn -main [& _]
   (planet/load-map!)
   (check "flight" (zero? (cpp/planet.test.flight_checks (cpp/planet.live.world))))
-  (check "realtime safety" (program! "calls" "-DCOUNT_CALLS"))
-  (check "races" (program! "races" "-fsanitize=thread"))
+  (when mac?
+      (cpp/std.system "clang++ -std=c++20 -O2 -dynamiclib test/planet/count_calls_mac.cpp -install_name @rpath/libcount-calls.dylib -o target/libcount-calls.dylib"))
+    (check "realtime safety" (program! "clang++" "calls" (str "-DCOUNT_CALLS" (when mac? " -Ltarget -lcount-calls -Wl,-rpath,target"))))
+  (check "races" (program! (if mac? xcode-clang "clang++") "races" "-fsanitize=thread"))
   (check "Earth tiles" (zero? (cpp/std.system "clang++ -std=c++20 -O2 -I native test/planet/earth.cpp -Ltarget -lplanet -o target/earth-test && python3 test/planet/tiles.py")))
   (finish! "flight ticks, buffer sizes, realtime safety and races"))

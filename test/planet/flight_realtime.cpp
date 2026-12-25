@@ -8,13 +8,23 @@
 
 #include <cstdlib>
 
+#if defined(COUNT_CALLS) && defined(__APPLE__)
+extern std::atomic<pthread_t> watched_thread; // count_calls_mac.cpp
+extern std::atomic<int> faults;
+namespace
+{
+  void watch(bool on) { watched_thread = on ? pthread_self() : nullptr; }
+}
+#else
 namespace
 {
   thread_local bool watched = false;
   std::atomic<int> faults{ 0 };
+  void watch(bool on) { watched = on; }
 }
+#endif
 
-#ifdef COUNT_CALLS
+#if defined(COUNT_CALLS) && !defined(__APPLE__)
 extern "C"
 {
   void *__libc_malloc(std::size_t);
@@ -43,10 +53,10 @@ int main()
   using namespace planet;
   test::made_map const land([](double lat, double lon) { return 900 * std::sin(lon * 3) * std::cos(lat * 5); });
 #ifdef COUNT_CALLS
-  watched = true;
+  watch(true);
   void *volatile p = std::malloc(8);
   std::free(p);
-  watched = false;
+  watch(false);
   if(faults != 2) return std::printf("FAILED: allocations are not counted\n"), 1;
   faults = 0;
 #endif
@@ -58,13 +68,14 @@ int main()
     float out[128];
     e->note_on(45, 1);
     e->note_on(57, 1);
-    watched = true;
-    for(int i = 0; i < 1500; ++i) // 4 s of sound in about 2 s
+    watch(true);
+    // 4 s of sound in about 2 s; longer if ThreadSanitizer makes builds slow.
+    for(int i = 0; i < 1500 || (i < 15000 && f->builds < 10); ++i)
     {
       f->render(out, 128);
       usleep(1000);
     }
-    watched = false;
+    watch(false);
     done = true;
   });
   // Parameters and scan code change from another thread.
