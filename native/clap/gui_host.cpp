@@ -190,12 +190,12 @@ namespace
     i.params = static_cast<clap_plugin_params_t const *>(i.plugin->get_extension(i.plugin, CLAP_EXT_PARAMS));
     check(i.plugin->activate(i.plugin, 48000, 1, 800) && i.plugin->start_processing(i.plugin), "activate");
   }
-  bool open(instance &i)
+  bool open(instance &i, int x)
   {
     uint32_t w = 0, h = 0;
     if(!i.gui->is_api_supported(i.plugin, CLAP_WINDOW_API_X11, false)) return false;
     if(!i.gui->create(i.plugin, CLAP_WINDOW_API_X11, false) || !i.gui->get_size(i.plugin, &w, &h)) return false;
-    i.parent = XCreateSimpleWindow(display, DefaultRootWindow(display), 0, 0, w, h, 0, 0, 0);
+    i.parent = XCreateSimpleWindow(display, DefaultRootWindow(display), x, 0, w, h, 0, 0, 0);
     // Not placed by the window manager: XGetImage fails for windows that are
     // partly off the screen.
     XSetWindowAttributes unmanaged{};
@@ -265,9 +265,12 @@ int main(int argc, char **argv)
   auto const *factory = static_cast<clap_plugin_factory_t const *>(entry->get_factory(CLAP_PLUGIN_FACTORY_ID));
   {
     instance a, b;
+    // Side by side if they fit: without a compositor, XGetImage can't read a
+    // covered window. This also checks a parent that isn't at 0,0.
+    int const beside = DisplayWidth(display, DefaultScreen(display)) >= 1920 ? 960 : 0;
     create(a, factory);
     create(b, factory);
-    bool const ok = a.gui && b.gui && a.state && b.state && open(a) && open(b);
+    bool const ok = a.gui && b.gui && a.state && b.state && open(a, 0) && open(b, beside);
     check(ok, "two windows open");
     if(!ok) return 1;
     run({ &a, &b }, 600);
@@ -361,7 +364,7 @@ int main(int argc, char **argv)
       close(a);
       run({ &b }, 100);
       check(drawn(pixels(b)), "the other window keeps working");
-      check(open(a), "reopen");
+      check(open(a, 0), "reopen");
       run({ &a, &b }, 200);
       check(drawn(pixels(a)), "draws after reopening");
     }

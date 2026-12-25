@@ -50,7 +50,12 @@ namespace planet
     // hidden windows under XWayland. The caller paces frames instead.
     puglSetViewHint(view, PUGL_SWAP_INTERVAL, 0);
     puglSetViewHint(view, PUGL_IGNORE_KEY_REPEAT, 1);
-    if(parent) puglSetParentWindow(view, parent);
+    if(parent)
+    {
+      puglSetParentWindow(view, parent);
+      // Otherwise Pugl adds the parent's own position to the view's.
+      puglSetPosition(view, 0, 0);
+    }
     width = w;
     height = h;
     if(PuglStatus const s = puglRealize(view); s != PUGL_SUCCESS || !gui)
