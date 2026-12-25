@@ -2,18 +2,22 @@
   "Listening tests. Scenes are data; render them to target/wavs:
 
      (wavs/render! :places)
+     (wavs/render! [\"soft\" [[:on 45] [:go 4 {:width 12}] [:off 45] [:wait 1]]]
+                   {:scanner soft :check? false})   ; soft from planet.live/compile!
      (wavs/render-all!)
 
    planet.scene describes the steps."
   (:require [clojure.string :as str]
             [planet.core :as planet]
+            [planet.live :as live]
             [planet.params :as params]
+            [planet.patch :as patch]
             [planet.scene :as scene])
   (:include "planet/offline.hpp" "host/live.hpp" "filesystem"))
 
 (def start
   "The patch scenes start from."
-  {:level 1 :attack 0.01 :release 0.12
+  {:world :mars :level 1 :attack 0.01 :release 0.12
    :lat -9.5 :lon 289 :heading 90 :width 8 :length 4 :tilt 0 :morph 0.5
    :align :off :gain :per-row :half? false})
 
@@ -103,12 +107,23 @@
 (defn- set-voice! [patch]
   (doseq [k [:morph :level :attack :release]] (set-param! k (get patch k))))
 
-(defn- fly! [{:keys [lat lon heading width length tilt align gain half?] :as patch}]
+(defn- fly! [{:keys [world lat lon zoom heading width length tilt align gain half?] :as patch}]
   (set-voice! patch)
-  (cpp/planet.offline.fly (cpp/planet.live.world) (cpp/cast cpp/bool half?)
-                          (cpp/cast cpp/double lat) (cpp/cast cpp/double lon) (cpp/cast cpp/double heading)
-                          (cpp/cast cpp/double width) (cpp/cast cpp/double length) (cpp/cast cpp/double tilt)
-                          (cpp/cast cpp/int (align-index align)) (cpp/cast cpp/bool (= :per-bank gain))))
+  (let [heading (cpp/cast cpp/double heading)
+        width (cpp/cast cpp/double width)
+        length (cpp/cast cpp/double length)
+        tilt (cpp/cast cpp/double tilt)
+        align (cpp/cast cpp/int (or (align-index align) (* 2 (patch/number align)))) ; true is best match, as live
+        per-bank? (cpp/cast cpp/bool (= :per-bank gain))]
+    (when (and half? (= :earth world))
+      (throw (ex-info ":half? is for Mars only" {:patch patch})))
+    (if (= :earth world)
+      (cpp/planet.offline.fly_earth
+        (cpp/planet.destination (cpp/cast cpp/float lat) (cpp/cast cpp/float lon) (cpp/cast cpp/int zoom))
+        heading width length tilt align per-bank?)
+      (cpp/planet.offline.fly (cpp/planet.live.world) (cpp/cast cpp/bool half?)
+                              (cpp/cast cpp/double lat) (cpp/cast cpp/double lon)
+                              heading width length tilt align per-bank?))))
 
 (defn- wait! [seconds]
   (cpp/.render (cpp/planet.offline.it) (cpp/cast cpp/int (* 48000 seconds))))
@@ -122,9 +137,9 @@
     (if-not es
       marks
       (let [[op a b] (first es)
-            patch (if (= :set op) (merge patch a) patch)]
+            patch (scene/after patch (first es))]
         (case op
-          :set (fly! patch)
+          :set (fly! (merge (select-keys (patch/defaults (:world patch)) patch/place-keys) patch))
           :wait (wait! a)
           :on (note-on! a (or b 0.8))
           :off (note-off! a)
@@ -132,35 +147,51 @@
           :mark (picture-fn a))
         (recur (next es) patch (if (= :mark op) (conj marks [(seconds) a]) marks))))))
 
+(defn- use-code! [{:keys [scanner voice]}]
+  (doseq [[target v] [[:scanner scanner] [:voice voice]]]
+    (when-not (or (nil? v) (and (= target (:target v)) (live/known? v)))
+      (throw (ex-info (str "not a version of " target " from this process") {target v}))))
+  (cpp/.store (cpp/.-voice_code (cpp/.-synth (cpp/planet.offline.it)))
+              (cpp/planet.live.kept_voice (cpp/cast cpp/int (:id voice 0))))
+  (cpp/planet.offline.use_scanner (cpp/planet.live.kept_scanner (cpp/cast cpp/int (:id scanner 0)))))
+
 (defn render!
-  "Render scene k (a key of `scenes`, or [name steps]) to dir as WAV, pictures
-   and settings. Returns a summary including the automatic checks."
-  ([k] (render! k "target/wavs"))
-  ([k dir]
+  "Render a scene as WAV, pictures and settings: a key of `scenes`, or
+   [name steps]. Returns a summary with the automatic checks. Options:
+     :dir      (target/wavs)
+     :scanner, :voice  versions from planet.live/compile!, by default the
+               built-in ones, whatever the live synth uses
+     :check?   (true) render twice and compare; false takes half the time
+   Earth has only the terrain that comes with the synth: Grand Canyon in detail,
+   the rest very coarse."
+  ([k] (render! k {}))
+  ([k {:keys [dir check? scanner voice] :or {dir "target/wavs" check? true} :as options}]
    (planet/load-map!)
    (let [[nm scene] (if (keyword? k) [(name k) (scenes k)] k)
          events (scene/events scene start)
          base (str dir "/" nm)]
+     (use-code! options)
      (cpp/std.filesystem.create_directories (cpp/std.filesystem.path (cpp/cast cpp/std.string dir)))
-     (play! events (fn [_] nil))
-     (let [sum (cpp/planet.offline.checksum)
+     (let [sum (when check? (play! events (fn [_] nil)) (cpp/planet.offline.checksum))
            marks (play! events #(cpp/planet.offline.write_picture
-                                 (cpp/cast cpp/std.string (str base "-" (str/replace % " " "-") ".bmp"))))
+                                  (cpp/cast cpp/std.string (str base "-" (str/replace % " " "-") ".bmp"))))
            peak (cpp/planet.offline.peak)
            ends (concat (map first (rest marks)) [(seconds)])
-           result {:file (str base ".wav")
-                   :seconds (seconds)
-                   :peak peak
-                   :fade-step (cpp/planet.offline.fade_step)
-                   :repeatable? (= sum (cpp/planet.offline.checksum))
-                   :marks (mapv (fn [[t m] end]
-                                  {:at t :name m
-                                   :level-db (cpp/planet.offline.level_db (cpp/cast cpp/double t) (cpp/cast cpp/double (- end 0.5)))})
-                                marks ends)}]
+           result (merge
+                    {:file (str base ".wav")
+                     :seconds (seconds)
+                     :peak peak
+                     :fade-step (cpp/planet.offline.fade_step)
+                     :marks (mapv (fn [[t m] end]
+                                    {:at t :name m
+                                     :level-db (cpp/planet.offline.level_db (cpp/cast cpp/double t) (cpp/cast cpp/double (- end 0.5)))})
+                                  marks ends)}
+                    (when check? {:repeatable? (= sum (cpp/planet.offline.checksum))}))]
        (when-not (cpp/planet.offline.write_wav (cpp/cast cpp/std.string (:file result)))
          (throw (ex-info (str "can't write " (:file result)) {})))
-       (spit (str base ".edn") (str (pr-str {:start start :steps (vec scene) :result result}) "\n"))
-       (assoc result :ok? (and (<= peak 1.0) (> peak 0.01) (< (:fade-step result) 1.5) (:repeatable? result)))))))
+       (spit (str base ".edn")
+             (str (pr-str (merge {:start start :steps (vec scene) :result result} (select-keys options [:scanner :voice]))) "\n"))
+       (assoc result :ok? (and (<= peak 1.0) (> peak 0.01) (< (:fade-step result) 1.5) (:repeatable? result true)))))))
 
 (defn render-all! []
   (mapv render! (keys scenes)))

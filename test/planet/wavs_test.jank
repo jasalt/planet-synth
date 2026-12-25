@@ -1,0 +1,38 @@
+(ns planet.wavs-test
+  "Rendering scenes with live code versions, and on Earth. The listening tests
+   themselves are planet.wavs/-main."
+  (:require [planet.check :refer [check finish! refused?]]
+            [planet.core :as planet]
+            [planet.live :as live]
+            [planet.wavs :as wavs]))
+
+(defn- near? [a b] (< (abs (- a b)) 0.05))
+
+(defn -main [& _]
+  (planet/load-map!)
+  (let [note [[:mark "note"] [:on 45] [:wait 1] [:off 45] [:wait 0.5]]
+        level (fn [steps options]
+                (let [r (wavs/render! ["test" steps] (merge {:dir "target/test-wavs"} options))]
+                  (check (str "render is sound: " (pr-str r)) (:ok? r))
+                  (:level-db (first (:marks r)))))
+        mars (into [[:at {}]] note)
+        plain (level mars {})
+        soft (live/compile! :scanner "scan_strip(work, m, s, out); for(float &x : out.data) x *= 0.5f;")
+        loud (live/compile! :voice "float x[max_block] = {}; terrain_voice(v, b, x, n); for(int i = 0; i < n; ++i) out[i] += 2 * x[i];")]
+    (check "checks by default" (:repeatable? (wavs/render! ["test" mars] {:dir "target/test-wavs"})))
+    (check "single pass sounds the same" (= plain (level mars {:check? false})))
+    (check "with a scanner" (near? (- plain 6.02) (level mars {:scanner soft})))
+    (check "with a voice" (near? (+ plain 6.02) (level mars {:voice loud})))
+    (check "the live synth keeps its own" (= [0 0] (mapv #(:id (live/current %)) [:scanner :voice])))
+    (check "back to the built-in code" (= plain (level mars {})))
+    (check "wrong versions" (every? refused? [#(level mars {:scanner loud}) #(level mars {:voice (assoc loud :id 99)})]))
+    ;; The engine glides to a new level, so let it settle.
+    (let [settled #(level (into [[:at {:level %}] [:wait 0.5]] note) {})]
+      (check "scenes can set the level" (near? (- (settled 1) 20) (settled 0.1))))
+    (let [canyon (level (into [[:at {:world :earth}]] note) {})]
+      (check (str "Grand Canyon by default: " canyon) (not= plain canyon))
+      (check "the same place, given" (= canyon (level (into [[:at {:world :earth :lat 36.1 :lon -112.1 :zoom 8}]] note) {})))
+      (check "back on Mars" (= plain (level (into [[:at {:world :earth}] [:at {:world :mars :lat -9.5 :lon 289}]] note) {}))))
+    (check "no half map on Earth" (refused? #(level (into [[:at {:world :earth :half? true}]] note) {})))
+    (check "bad scenes" (refused? #(level [[:at {:cutoff 1}]] {}))))
+  (finish! "renders with chosen code and on Earth"))

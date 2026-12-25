@@ -2,7 +2,7 @@
 // tick, WAV and picture output. Single-threaded; not used by the plugin.
 #pragma once
 
-#include "planet/engine.hpp"
+#include "planet/flight.hpp"
 
 #include <cstdint>
 #include <cstdio>
@@ -18,6 +18,7 @@ namespace planet::offline
   {
     engine synth;
     scanner scan;
+    scan_fn code{ &scan_strip }; // change it only between renders
     bank banks[2];
     int current{ 0 };
     std::int16_t const *scanned{ nullptr }; // map data behind the current bank
@@ -48,7 +49,7 @@ namespace planet::offline
     void fly(map const &m, strip const &s)
     {
       if(synth.playing() && scanned == m.data && banks[current].from == s) return;
-      scan.scan(m, s, spare());
+      code(scan, m, s, spare());
       scanned = m.data;
       use_spare();
     }
@@ -190,6 +191,7 @@ namespace planet::offline
   }
 
   // ---- calls from ClojureNative ----
+  inline void use_scanner(scan_fn f) { it().code = f; }
   inline map const &half(map const &m)
   {
     static std::vector<std::int16_t> store;
@@ -202,5 +204,12 @@ namespace planet::offline
     it().fly(half_size ? half(m) : m,
              { lat, lon, heading, width, length, float(tilt), alignment(align),
                per_bank ? gain_mode::per_bank : gain_mode::per_row });
+  }
+  // On Earth, with only the embedded terrain.
+  inline void fly_earth(destination d, double heading, double width, double length, double tilt, int align, bool per_bank)
+  {
+    it().fly(earth_tiles::select(d, nullptr),
+             project(d, { 0, 0, heading, width, length, float(tilt), alignment(align),
+                          per_bank ? gain_mode::per_bank : gain_mode::per_row }));
   }
 }
