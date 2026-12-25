@@ -12,6 +12,9 @@
 #include <spawn.h>
 #include <sys/wait.h>
 #include <unistd.h>
+#ifdef __APPLE__
+  #include <crt_externs.h>
+#endif
 
 namespace planet
 {
@@ -51,15 +54,24 @@ namespace planet
   }
 
   // Open url in the user's browser, without waiting for it. The shell puts
-  // xdg-open in the background and exits, so no child is left behind. Library
+  // xdg-open (open on macOS) in the background and exits, so no child is left behind. Library
   // paths set for this app or the plugin's host could break the browser.
   inline bool open_url(std::string const &url)
   {
+#ifdef __APPLE__
+    char **const environ = *_NSGetEnviron(); // libraries can't link to environ
+    char const *const args[] = { "sh", "-c",
+                                 "command -v open >/dev/null || exit 1\n"
+                                 "unset DYLD_LIBRARY_PATH\n"
+                                 "open \"$1\" >/dev/null 2>&1 </dev/null &",
+                                 "sh", url.c_str(), nullptr };
+#else
     char const *const args[] = { "sh", "-c",
                                  "command -v xdg-open >/dev/null || exit 1\n"
                                  "unset LD_LIBRARY_PATH LIBGL_DRIVERS_PATH\n"
                                  "xdg-open \"$1\" >/dev/null 2>&1 </dev/null &",
                                  "sh", url.c_str(), nullptr };
+#endif
     pid_t child;
     if(posix_spawn(&child, "/bin/sh", nullptr, nullptr, const_cast<char *const *>(args), environ)) return false;
     int status = 0;

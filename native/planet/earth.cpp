@@ -65,7 +65,11 @@ namespace planet
     // Resolve only on opt-in: hosts need not ship curl to open the plugin.
     struct http
     {
+#ifdef __APPLE__
+      void *lib = dlopen("/usr/lib/libcurl.4.dylib", RTLD_NOW | RTLD_LOCAL); // part of macOS
+#else
       void *lib = dlopen("libcurl.so.4", RTLD_NOW | RTLD_LOCAL);
+#endif
 #define CURL_FN(f) decltype(&f) f##_ptr = lib ? reinterpret_cast<decltype(&f)>(dlsym(lib, #f)) : nullptr
       CURL_FN(curl_easy_init);
       CURL_FN(curl_easy_setopt);
