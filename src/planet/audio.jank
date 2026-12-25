@@ -48,9 +48,9 @@
 (defn- syntax-ok?
   "Check C++ with scripts/check-cpp, in another process. Clang's incremental
    parser, used here, can hang or crash on a typing error (llvm-project issues
-   206808 and 206670) and refuses all later code after a missing header; the
-   ordinary one doesn't. Only syntax counts, as names defined at the REPL are
-   unknown there."
+   206808 and 206670). After a missing header, later live code no longer links.
+   The ordinary parser has neither problem. Only syntax counts, as names defined
+   at the REPL are unknown there."
   [src]
   (cpp/planet.syntax_ok (cpp/cast cpp/std.string src)))
 

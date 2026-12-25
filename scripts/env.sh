@@ -34,8 +34,8 @@ if [[ ! -f $pch || -n $(find "$root/native" "$root/scripts/env.sh" "$root/target
 fi
 export PLANET_CHECK_FLAGS="-I $root/native ${gui_flags[*]} -include-pch $pch"
 export PLANET_CHECK_CPP="'$root/scripts/check-cpp'"
-# After more errors than this in one input (20 by default), Clang refuses all
-# later code too.
+# More errors than this in one input (20 by default) are fatal to Clang, and then
+# later live code no longer links.
 export JANK_EXTRA_FLAGS="${JANK_EXTRA_FLAGS:-} -ferror-limit=1000"
 
 # -O2: jank's JIT defaults to -O0, which made an FFT about 9 times slower for
