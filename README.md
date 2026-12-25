@@ -14,6 +14,14 @@ scripts/validate-clap  # clap-validator (downloads and builds it once)
 scripts/stress         # 10-minute flight, checked for clicks and xruns
 ```
 
+The `ui` and `clap` tests open windows. Without a display, run them in Xvfb with
+Mesa's softpipe driver, as llvmpipe crashes in the `ui` test:
+
+```sh
+env -u WAYLAND_DISPLAY GALLIUM_DRIVER=softpipe LIBGL_ALWAYS_SOFTWARE=1 \
+  xvfb-run -a -s "-screen 0 1920x1200x24" ./run-tests
+```
+
 At the REPL:
 
 ```clojure
