@@ -1,0 +1,27 @@
+(ns planet.check
+  "Helpers for the tests: note failed checks, then report once with finish!."
+  (:include "unistd.h"))
+
+(defonce ^:private failures (atom 0))
+
+(defn check
+  "Print label if ok is false or nil, and make finish! fail."
+  [label ok]
+  (when-not ok
+    (swap! failures inc)
+    (println "FAILED:" label)))
+
+(defn refused?
+  "Whether calling f throws a Cljn exception."
+  [f]
+  (= :refused (try (f) (catch cpp/jank.runtime.object_ref _ :refused))))
+
+(defn sleep-ms [ms] (cpp/usleep (cpp/cast cpp/int (* 1000 ms))))
+
+(defn finish!
+  "End the test. Prints that `what` passed, which run-tests looks for, or exits
+   with 1. Exits either way: after returning from -main, jank frees compiled code
+   that threads may still run."
+  [what]
+  (when (zero? @failures) (println what "passed"))
+  (cpp/exit (cpp/cast cpp/int (if (zero? @failures) 0 1))))

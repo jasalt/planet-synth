@@ -1,6 +1,7 @@
 (ns planet.params-test
   "The tables and their generated headers."
   (:require [clojure.string :as str]
+            [planet.check :refer [check finish! refused?]]
             [planet.palette :as palette]
             [planet.params :as params]
             [planet.places :as places]))
@@ -11,9 +12,7 @@
   (set (filter #(str/starts-with? % "    { ") (str/split-lines header))))
 
 (defn -main [& _]
-  (let [bad (atom 0)
-        check (fn [label ok] (when-not ok (swap! bad inc) (println "FAILED:" label)))
-        t params/table
+  (let [t params/table
         broken? (fn [table retired] (boolean (seq (params/problems table retired))))]
     (check (str "table is valid: " (pr-str (params/problems t params/retired))) (not (broken? t params/retired)))
     (check "header is up to date; run scripts/generate" (= (slurp params/header-file) (params/cpp t params/retired)))
@@ -29,7 +28,7 @@
     (check "retired ID" (broken? t #{3}))
     (check "default outside range" (broken? (assoc-in t [0 :default] 5) #{}))
     (check "a bad table is not generated"
-           (= :refused (try (params/cpp (assoc-in t [1 :id] 1) #{}) (catch cpp/jank.runtime.object_ref _ :refused))))
+           (refused? #(params/cpp (assoc-in t [1 :id] 1) #{})))
     (check "reordering keeps IDs" (= (rows (params/cpp t #{})) (rows (params/cpp (vec (reverse t)) #{}))))
     (check "rows found" (= (count t) (count (rows (params/cpp t #{})))))
-    (if (zero? @bad) (println "parameter, palette and landmark tables and generated headers passed") (cpp/exit 1))))
+    (finish! "parameter, palette and landmark tables and generated headers")))

@@ -2,6 +2,7 @@
   "Build the plugin, play it in the test host and compare it with the engine,
    then open its window in a host window (needs a display)."
   (:require [clojure.string :as str]
+            [planet.check :refer [check finish!]]
             [planet.core :as planet])
   (:include "planet/clap_checks.hpp" "cstdlib"))
 
@@ -54,9 +55,7 @@
 (defn -main [& _]
   (sh! "scripts/build-clap > target/build-clap.log 2>&1 || { cat target/build-clap.log; false; }")
   (planet/load-map!)
-  (let [bad (atom 0)
-        check (fn [label ok] (when-not ok (swap! bad inc) (println "FAILED:" label)))
-        simple (play! "notes" notes 48000)
+  (let [simple (play! "notes" notes 48000)
         flown (play! "flight" flight 48000)
         again (play! "flight-again" flight 48000)
         other (play! "flight-44" flight 44100)
@@ -74,6 +73,4 @@
     (doseq [s ["(-3.5°)" "(2.5°)" "(On)" "(250 ms)" "(1.5 s)"]]
       (check (str "typed value " s) (str/includes? typed s)))
     (sh! "target/clap-gui-host target/planet-synth.clap > target/clap-gui.log 2>&1 || { cat target/clap-gui.log; false; }")
-    (if (zero? @bad)
-      (println "clap plugin builds, is portable, matches the engine in flight, and its windows and state work passed")
-      (cpp/exit 1))))
+    (finish! "clap plugin builds, is portable, matches the engine in flight, and its windows and state work")))

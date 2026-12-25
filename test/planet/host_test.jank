@@ -1,12 +1,9 @@
 (ns planet.host-test
   "Null driver, replacing a live-compiled source while it runs, and the MIDI
    queue. No sound card needed."
-  (:require [planet.audio :as audio])
-  (:include "host/audio.hpp" "host/midi.hpp" "unistd.h" "atomic"))
-
-(defonce failures (atom []))
-(defn- check [label ok] (when-not ok (swap! failures conj label)) ok)
-(defn- sleep-ms [ms] (cpp/usleep (cpp/cast cpp/int (* 1000 ms))))
+  (:require [planet.audio :as audio]
+            [planet.check :refer [check finish! refused? sleep-ms]])
+  (:include "host/audio.hpp" "host/midi.hpp" "atomic"))
 
 (cpp/raw "namespace planet::host_test {
   inline std::atomic<int> last{0};
@@ -46,7 +43,7 @@
     (check (str "source " (inc i) " is live") (= (inc i) (cpp/planet.host_test.seen))))
   (doseq [v ["not c++" "no_such_thing" "1; } broken(" "1; } for(;;) {" "(1" "1; /* " "1; int x =" "1; struct a { int x = };"
              "1;\n#include \"nope.hpp\"\n" (apply str "1;" (repeat 30 " nope();"))]]
-    (check (str "refuses " v) (= :refused (try (source! v) (catch cpp/jank.runtime.object_ref _ :refused))))
+    (check (str "refuses " v) (refused? #(source! v)))
     (sleep-ms 30)
     (check "the old source stays" (= 5 (cpp/planet.host_test.seen))))
   (source! 6)
@@ -69,6 +66,4 @@
         (cpp/planet.midi.close)
         (check "midi closed" (not (cpp/planet.midi.is_open))))
     (check "midi error text" (seq (str (cpp/planet.midi.error)))))
-  (if (empty? @failures)
-    (println "host drivers, live source and midi passed")
-    (do (println "FAILED:" (pr-str @failures)) (cpp/exit 1))))
+  (finish! "host drivers, live source and midi"))

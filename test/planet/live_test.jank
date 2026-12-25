@@ -1,8 +1,9 @@
 (ns planet.live-test
   "Flying from the REPL while MIDI notes play on the null driver."
   (:require [planet.audio :as audio]
+            [planet.check :refer [check finish! refused? sleep-ms]]
             [planet.core :as planet])
-  (:include "host/live.hpp" "unistd.h"))
+  (:include "host/live.hpp"))
 
 (cpp/raw "namespace planet::live_test {
   // The bank that plays now: its longitude and RMS level.
@@ -15,14 +16,10 @@
   }
 }")
 
-(defn- sleep-ms [ms] (cpp/usleep (cpp/cast cpp/int (* 1000 ms))))
 (defn- near? [a b] (< (abs (- a b)) 0.001))
-(defn- refused? [f] (= :refused (try (f) (catch cpp/jank.runtime.object_ref _ :refused))))
 
 (defn -main [& _]
-  (let [bad (atom 0)
-        check (fn [label ok] (when-not ok (swap! bad inc) (println "FAILED:" label)))
-        active #(cpp/.active (cpp/planet.live.synth))]
+  (let [active #(cpp/.active (cpp/planet.live.synth))]
     (planet/start! {:driver :null})
     (audio/reset-stats!)
     (planet/note-on! 45)
@@ -97,4 +94,4 @@
     (sleep-ms 600)
     (check "notes end" (= 0 (active)))
     (planet/stop!)
-    (if (zero? @bad) (println "live flight, parameters, worlds and scanner passed") (cpp/exit 1))))
+    (finish! "live flight, parameters, worlds and scanner")))

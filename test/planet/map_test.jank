@@ -1,16 +1,17 @@
 (ns planet.map-test
   "Elevations of the downloaded Mars map."
-  (:require [planet.core :as planet])
+  (:require [planet.check :refer [check finish!]]
+            [planet.core :as planet])
   (:include "planet/map_checks.hpp" "host/live.hpp"))
 
 (defn -main [& _]
   (planet/load-map!)
-  (let [bad (atom (cpp/planet.test.map_checks (cpp/planet.live.world)))
-        near (fn [label lat lon low high]
+  (check "map" (zero? (cpp/planet.test.map_checks (cpp/planet.live.world))))
+  (let [near (fn [label lat lon low high]
                (let [h (planet/elevation lat lon)]
-                 (when-not (<= low h high) (swap! bad inc) (println "FAILED:" label h))))]
+                 (check (str label " " h) (<= low h high))))]
     ;; Published figures are rounded, so these are ranges in metres.
     (near "Melas Chasma floor" -10 287 -4500 -3000)
     (near "Coprates Chasma floor" -13.3 300 -5500 -3500)
     (near "Sinai Planum" -14 280 2500 5000)
-    (if (zero? @bad) (println "map elevations, seam and edges passed") (cpp/exit 1))))
+    (finish! "map elevations, seam and edges")))
