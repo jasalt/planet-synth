@@ -11,6 +11,7 @@
      (planet/live-scan! \"...C++...\")    ; replace the scanner while it plays
      (planet/live-voice! \"...C++...\")   ; replace the voice while it plays"
   (:require [planet.audio :as audio]
+            [planet.live :as live]
             [planet.params :as params]
             [planet.patch :as patch]
             [planet.places :as places])
@@ -144,7 +145,8 @@
   "Compile a new scanner and rebuild the wavetable with it. body is C++ with
    work (planet::scanner&), m (planet::map const&), s (planet::strip const&)
    and out (planet::bank&) in scope. It runs on the worker thread. If it doesn't
-   compile, this throws and the old one stays.
+   compile, this throws and the old one stays. Returns the version; planet.live
+   can switch between versions.
 
    work.scan(m, s, out) is made of stages, which can be reordered, repeated or
    mixed with changes to work.row(r), the spectrum of a row:
@@ -152,11 +154,8 @@
      work.level(s.gain, out); work.write(out);
    Read first and write last. Without level, the result is far too loud."
   [body]
-  (audio/live-code! "host/live.hpp" "scanner &work, map const &m, strip const &s, bank &out" body
-                    "live::flying().code.store(&code)"))
-(defn reset-scan! []
-  (cpp/.store (cpp/.-code (cpp/planet.live.flying)) cpp/planet.scan_strip)
-  nil)
+  (live/use! :scanner body))
+(defn reset-scan! [] (live/use! (live/builtin :scanner)))
 
 (defn live-voice!
   "Compile a new voice and switch to it at the next block. body is C++ with
@@ -164,8 +163,5 @@
    voice_fn in native/planet/engine.hpp. If it doesn't compile, this throws and
    the old one stays."
   [body]
-  (audio/live-code! "host/live.hpp" "voice &v, block const &b, float *out, int n" body
-                    "live::synth().voice_code.store(&code)"))
-(defn reset-voice! []
-  (cpp/.store (cpp/.-voice_code (cpp/planet.live.synth)) cpp/planet.terrain_voice)
-  nil)
+  (live/use! :voice body))
+(defn reset-voice! [] (live/use! (live/builtin :voice)))

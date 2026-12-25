@@ -6,8 +6,8 @@
      (ui/reset-ui!)
      (ui/live-view! \"...C++...\")                          ; the terrain renderer
      (ui/palette! (assoc palette/mars :accent [255 0 255]))"
-  (:require [planet.audio :as audio]
-            [planet.core :as planet]
+  (:require [planet.core :as planet]
+            [planet.live :as live]
             [planet.palette :as palette])
   (:include "host/live.hpp" "planet/ui.hpp"))
 
@@ -32,23 +32,16 @@
    C++ with w (planet::window&), m (planet::model&) and synth
    (planet::engine&) in scope."
   [body]
-  (audio/live-code! "planet/ui.hpp" "window &w, model &m"
-                    (str "engine &synth = m.synth; (void)w; (void)synth;\n" body)
-                    "live::ui_code.store(&code)"))
-(defn reset-ui! []
-  (cpp/.store cpp/planet.live.ui_code cpp/planet.draw_ui)
-  nil)
+  (live/use! :ui body))
+(defn reset-ui! [] (live/use! (live/builtin :ui)))
 
 (defn live-view!
   "Compile a new terrain renderer and switch to it at the next frame. body is
    C++ with out (planet::picture&), m (map const&), s (strip const&), morph and
    c (palette const&) in scope."
   [body]
-  (audio/live-code! "host/live.hpp" "picture &out, map const &m, strip const &s, float morph, palette const &c" body
-                    "live::shown().view_code.store(&code)"))
-(defn reset-view! []
-  (cpp/.store (cpp/.-view_code (cpp/planet.live.shown)) cpp/planet.draw_ridges)
-  nil)
+  (live/use! :view body))
+(defn reset-view! [] (live/use! (live/builtin :view)))
 
 (defn palette!
   "Use other colours for a world, by default the one in use; see
@@ -57,6 +50,7 @@
   ([world p]
    (let [look (or ({:mars "mars_look" :earth "earth_look"} world)
                   (throw (ex-info (str "no world " (pr-str world) "; :mars or :earth") {:world world})))]
-     (audio/install-cpp! "host/live.hpp"
-                         (str "  inline constexpr palette colours = " (palette/cpp p) ";")
-                         (str "live::shown()." look ".store(&colours)")))))
+     (live/install-cpp! "host/live.hpp"
+                        (str "  inline constexpr palette colours = " (palette/cpp p) ";")
+                        (str "live::shown()." look ".store(&colours)"))
+     nil)))

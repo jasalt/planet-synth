@@ -18,6 +18,16 @@ namespace planet::live
   map const &world(); // false until loaded
   char const *error();
 
+  // Code compiled at the REPL, by number. 0 is the built-in code. Never freed,
+  // as other threads may still run it.
+  enum class slot { scanner, voice, ui, view };
+  void keep(slot s, int id, void (*f)());
+  template <class F>
+  void keep(slot s, int id, F *f) { keep(s, id, reinterpret_cast<void (*)()>(f)); }
+  bool use(slot s, int id); // false if there is no such code
+  scan_fn kept_scanner(int id); // nullptr if there is no such code
+  voice_fn kept_voice(int id);
+
   // Play synth() on the audio driver, and start the flight if the map is loaded.
   void attach();
   // The audio callback, for tests that render without a driver.

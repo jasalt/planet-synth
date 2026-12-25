@@ -1,14 +1,12 @@
 (ns planet.audio
-  "Audio drivers and live C++ compiles (native/host/audio.hpp).
+  "Audio drivers (native/host/audio.hpp).
 
    The audio thread runs only C++. Drivers:
      :portaudio  default output device
      :null       a C++ thread that renders blocks at real-time pace, for
                  machines without audio
      :auto       :portaudio, falling back to :null"
-  (:include "host/audio.hpp" "host/syntax.hpp"))
-
-(defonce ^:private version (atom 0))
+  (:include "host/audio.hpp"))
 
 (defn running? [] (cpp/planet.audio.running))
 (defn driver [] (keyword (str (cpp/planet.audio.driver_name))))
@@ -38,47 +36,3 @@
    :max-block-us (cpp/planet.audio.max_block_us)})
 
 (defn reset-stats! [] (cpp/planet.audio.reset_stats) nil)
-
-(defn next-version!
-  "A fresh C++ namespace name. C++ can't redefine a function, so each live
-   compile goes into its own namespace."
-  []
-  (str "live" (swap! version inc)))
-
-(defn- syntax-ok?
-  "Check C++ with scripts/check-cpp, in another process. Clang's incremental
-   parser, used here, can hang or crash on a typing error (llvm-project issues
-   206808 and 206670). After a missing header, later live code no longer links.
-   The ordinary parser has neither problem. Only syntax counts, as names defined
-   at the REPL are unknown there."
-  [src]
-  (cpp/planet.syntax_ok (cpp/cast cpp/std.string src)))
-
-(defn compile-cpp!
-  "Compile C++ in this process. Throws ex-info if it doesn't compile; the
-   compiler's messages are printed. Types defined only at the REPL can look like
-   syntax errors: define them in the same code."
-  [src]
-  (when-not (and (syntax-ok? src)
-                 (try (eval (list 'cpp/raw src))
-                      true
-                      (catch cpp/jank.error_ref _ false)))
-    (throw (ex-info "the C++ doesn't compile; see the messages above" {:source src})))
-  nil)
-
-(defn install-cpp!
-  "Compile definitions in a fresh namespace inside planet, then run the C++
-   expression install there. If they don't compile, nothing changes. Installed
-   code is never freed, as other threads may still use it."
-  [header definitions install]
-  (compile-cpp!
-   (str "#include \"" header "\"\n"
-        "namespace planet::" (next-version!) " {\n"
-        definitions "\n"
-        "  static bool set = ((void)(" install "), true);\n}")))
-
-(defn live-code!
-  "Compile a function called code, with these C++ parameters and body, and
-   install it; see install-cpp!."
-  [header parameters body install]
-  (install-cpp! header (str "  inline void code(" parameters ") {\n" body "\n  ;}") install))

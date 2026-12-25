@@ -2,7 +2,8 @@
   "Null driver, replacing a live-compiled source while it runs, and the MIDI
    queue. No sound card needed."
   (:require [planet.audio :as audio]
-            [planet.check :refer [check finish! refused? sleep-ms]])
+            [planet.check :refer [check finish! refused? sleep-ms]]
+            [planet.live :as live])
   (:include "host/audio.hpp" "host/midi.hpp" "atomic"))
 
 (cpp/raw "namespace planet::host_test {
@@ -30,9 +31,9 @@
 (defn- source!
   "Compile a source that records value v, and install it."
   [v]
-  (audio/live-code! "host/audio.hpp" "float *out, int n"
-                    (str "host_test::last = " v "; for(int i = 0; i < n; ++i) out[i] = 0.1f;")
-                    "audio::set_source(&code)"))
+  (live/install-cpp! "host/audio.hpp"
+                     (str "inline void code(float *out, int n) {\nhost_test::last = " v "; for(int i = 0; i < n; ++i) out[i] = 0.1f;\n;}")
+                     "audio::set_source(&code)"))
 
 (defn -main [& _]
   (check "null driver" (= :null (audio/start! {:driver :null :frames 128})))

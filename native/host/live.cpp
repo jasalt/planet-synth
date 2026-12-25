@@ -8,6 +8,7 @@
 #include <condition_variable>
 #include <cstdio>
 #include <cstdlib>
+#include <map>
 #include <mutex>
 #include <string>
 #include <thread>
@@ -93,8 +94,50 @@ namespace planet::live
     return true;
   }
 
-  // ---- window ----
+  // ---- code compiled at the REPL ----
   std::atomic<draw_fn> ui_code{ &draw_ui };
+
+  namespace
+  {
+    std::mutex kept_gate; // for the REPL's threads
+    std::map<std::pair<slot, int>, void (*)()> kept;
+
+    template <class F>
+    F find(slot s, int id, F builtin)
+    {
+      if(id == 0) return builtin;
+      std::lock_guard const lock(kept_gate);
+      auto const at = kept.find({ s, id });
+      return at == kept.end() ? nullptr : reinterpret_cast<F>(at->second);
+    }
+    template <class F>
+    bool install(std::atomic<F> &where, F f)
+    {
+      if(f) where.store(f);
+      return f != nullptr;
+    }
+  }
+
+  void keep(slot s, int id, void (*f)())
+  {
+    std::lock_guard const lock(kept_gate);
+    kept[{ s, id }] = f;
+  }
+  scan_fn kept_scanner(int id) { return find<scan_fn>(slot::scanner, id, &scan_strip); }
+  voice_fn kept_voice(int id) { return find<voice_fn>(slot::voice, id, &terrain_voice); }
+  bool use(slot s, int id)
+  {
+    switch(s)
+    {
+      case slot::scanner: return install(the_flight.code, kept_scanner(id));
+      case slot::voice: return install(the_engine.voice_code, kept_voice(id));
+      case slot::ui: return install(ui_code, find<draw_fn>(s, id, &draw_ui));
+      case slot::view: return install(the_model.view_code, find<view_fn>(s, id, &draw_ridges));
+    }
+    return false;
+  }
+
+  // ---- window ----
 
   namespace
   {

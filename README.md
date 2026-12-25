@@ -37,6 +37,23 @@ replace running C++ code. `scripts/check-cpp` checks the syntax first, since the
 JIT's parser can hang on typing errors. Code that doesn't compile throws and the
 old code stays.
 
+Every version is kept, so switching back needs no compiling:
+
+```clojure
+(require '[planet.live :as live])
+(def soft (live/compile! :scanner "scan_strip(work, m, s, out); for(float &x : out.data) x *= 0.5f;"))
+(live/use! soft)
+(live/undo! :scanner)
+```
+
+Patches are plain maps; `planet.patch` compares, blends and varies them:
+
+```clojure
+(require '[planet.patch :as patch])
+(def here (planet/state))
+(planet/fly! (patch/between here (assoc here :width 12 :tilt -0.8) 0.4))
+```
+
 In the window, drag the terrain or the overview map to fly. Drag knobs up and
 down (Shift: fine, double-click: default).
 

@@ -2,7 +2,8 @@
   "Flying from the REPL while MIDI notes play on the null driver."
   (:require [planet.audio :as audio]
             [planet.check :refer [check finish! refused? sleep-ms]]
-            [planet.core :as planet])
+            [planet.core :as planet]
+            [planet.live :as live])
   (:include "host/live.hpp"))
 
 (cpp/raw "namespace planet::live_test {
@@ -54,7 +55,26 @@
       (check "and the last one stays" (near? after (cpp/planet.live_test.level)))
       (planet/reset-scan!)
       (sleep-ms 150)
-      (check "scanner restored" (near? before (cpp/planet.live_test.level))))
+      (check "scanner restored" (near? before (cpp/planet.live_test.level)))
+      ;; Versions.
+      (let [reset (live/current :scanner)
+            _ (check "reset is the built-in version" (= (live/builtin :scanner) reset))
+            quiet (live/compile! :scanner "scan_strip(work, m, s, out); for(float &x : out.data) x *= 0.25f;")
+            level #(do (sleep-ms 150) (/ (cpp/planet.live_test.level) before))]
+        (check "compiling doesn't switch" (and (near? 1 (level)) (= (live/builtin :scanner) (live/current :scanner))))
+        (live/use! quiet)
+        (check "a version in use" (near? 0.25 (level)))
+        (check "undo" (and (= (live/builtin :scanner) (live/undo! :scanner)) (near? 1 (level))))
+        (check "undo a reset" (near? 0.5 (do (live/undo! :scanner) (level))))
+        (check "every version is listed" (= 5 (count (live/versions :scanner))))
+        (check "unknown versions" (every? refused? [#(live/use! (assoc quiet :source "x")) #(live/use! (assoc quiet :id 999))
+                                                    #(live/use! (assoc quiet :target :voice)) #(live/use! nil)
+                                                    #(live/compile! :drums "") #(live/undo! :drums)]))
+        (dotimes [_ 20] (live/undo! :scanner))
+        (check "undo stops at the built-in version" (and (= (live/builtin :scanner) (live/current :scanner)) (near? 1 (level)))))
+      (let [mute (planet/live-voice! "(void)v; (void)b; (void)out; (void)n;")]
+        (check "a live voice" (= mute (live/current :voice)))
+        (planet/reset-voice!)))
     ;; Earth: place instead of the Mars latitude and longitude.
     (let [mars (planet/state)
           online #(cpp/.load (cpp/.-online (cpp/.-tiles (cpp/planet.live.flying))))

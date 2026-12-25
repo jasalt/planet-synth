@@ -1,0 +1,134 @@
+(ns planet.live
+  "Live C++: compile it while the synth plays, keep every version, and switch
+   between them without compiling again.
+
+     (live/use! :scanner \"scan_strip(work, m, s, out);\")   ; compile and use
+     (def soft (live/compile! :scanner \"...C++...\"))        ; compile only
+     (live/use! soft)
+     (live/undo! :scanner)
+     (live/versions :scanner)
+
+   Targets are :scanner, :voice, :ui and :view; (:doc (live/targets :voice))
+   says what the C++ can use. A version is a map with its :target, :id and
+   :source. Versions last as long as the process; keep the :source to have one
+   again later."
+  (:include "host/live.hpp" "host/syntax.hpp"))
+
+(def targets
+  {:scanner {:parameters "scanner &work, map const &m, strip const &s, bank &out"
+             :doc "Builds the wavetable, on the worker thread. work (planet::scanner&), m (planet::map const&), s (planet::strip const&) and out (planet::bank&) are in scope."}
+   :voice {:parameters "voice &v, block const &b, float *out, int n"
+           :doc "Adds a voice to a block, on the audio thread: never allocate or lock. v (planet::voice&), b (planet::block const&), out and n are in scope; see voice_fn in native/planet/engine.hpp."}
+   :ui {:header "planet/ui.hpp"
+        :parameters "window &w, model &m"
+        :before "engine &synth = m.synth; (void)w; (void)synth;\n"
+        :doc "Draws the window. w (planet::window&), m (planet::model&) and synth (planet::engine&) are in scope."}
+   :view {:parameters "picture &out, map const &m, strip const &s, float morph, palette const &c"
+          :doc "Draws the terrain. out (planet::picture&), m (planet::map const&), s (planet::strip const&), morph and c (planet::palette const&) are in scope."}})
+
+;; Kept when this namespace is reloaded, as the compiled code is.
+(defonce ^:private last-id (atom 0))
+(defonce ^:private compiled (atom {})) ; id to version
+(defonce ^:private used (atom {}))     ; target to the versions used, newest first
+
+(defn- syntax-ok?
+  "Check C++ with scripts/check-cpp, in another process. Clang's incremental
+   parser, used here, can hang or crash on a typing error (llvm-project issues
+   206808 and 206670). After a missing header, later live code no longer links.
+   The ordinary parser has neither problem. Only syntax counts, as names defined
+   at the REPL are unknown there."
+  [src]
+  (cpp/planet.syntax_ok (cpp/cast cpp/std.string src)))
+
+(defn compile-cpp!
+  "Compile C++ in this process. Throws ex-info if it doesn't compile; the
+   compiler's messages are printed. Types defined only at the REPL can look like
+   syntax errors: define them in the same code."
+  [src]
+  (when-not (and (syntax-ok? src)
+                 (try (eval (list 'cpp/raw src))
+                      true
+                      (catch cpp/jank.error_ref _ false)))
+    (throw (ex-info "the C++ doesn't compile; see the messages above" {:source src})))
+  nil)
+
+(defn install-cpp!
+  "Compile definitions in a fresh namespace inside planet, as C++ can't redefine
+   anything, then run the C++ expression install there. If they don't compile,
+   nothing changes. Returns the number of the namespace. Installed code is never
+   freed, as other threads may still use it."
+  ([header definitions install] (install-cpp! (swap! last-id inc) header definitions install))
+  ([id header definitions install]
+   (compile-cpp!
+    (str "#include \"" header "\"\n"
+         "namespace planet::live" id " {\n"
+         definitions "\n"
+         "  static bool set = ((void)(" install "), true);\n}"))
+   id))
+
+(defn- target-of [k]
+  (or (targets k)
+      (throw (ex-info (str "no target " (pr-str k) "; one of " (pr-str (vec (keys targets)))) {:target k}))))
+
+(defn builtin
+  "The version of a target that comes with the synth."
+  [target]
+  (target-of target)
+  {:target target :id 0})
+
+(defn compile!
+  "Compile a C++ function body for a target, without using it. Returns the
+   version. If it doesn't compile, this throws and nothing changes."
+  [target body]
+  (let [{:keys [header parameters before]} (target-of target)
+        id (swap! last-id inc)
+        version {:target target :id id :source body}]
+    (install-cpp! id (or header "host/live.hpp")
+                  (str "  inline void code(" parameters ") {\n" before body "\n  ;}")
+                  (str "live::keep(live::slot::" (name target) ", " id ", &code)"))
+    (swap! compiled assoc id version)
+    version))
+
+(defn known?
+  "Whether this process has compiled this version."
+  [{:keys [target id] :as version}]
+  (or (= version (builtin target)) (= version (get @compiled id))))
+
+(defn versions
+  "All versions of a target, oldest first."
+  [target]
+  (into [(builtin target)] (sort-by :id (filter #(= target (:target %)) (vals @compiled)))))
+
+(defn current [target]
+  (or (first (get @used target)) (builtin target)))
+
+(defn- switch! [{:keys [target id]}]
+  (let [n (cpp/cast cpp/int id)]
+    (case target
+      :scanner (cpp/planet.live.use cpp/planet.live.slot.scanner n)
+      :voice (cpp/planet.live.use cpp/planet.live.slot.voice n)
+      :ui (cpp/planet.live.use cpp/planet.live.slot.ui n)
+      :view (cpp/planet.live.use cpp/planet.live.slot.view n))))
+
+(defn use!
+  "Switch to a version, or compile a body for a target and switch to it. The
+   change is heard or seen at the next block, tick or frame. Returns the
+   version."
+  ([target body] (use! (compile! target body)))
+  ([version]
+   (when-not (and (map? version) (known? version))
+     (throw (ex-info "this version isn't from this process; compile its :source" {:version version})))
+   (let [target (:target version)]
+     (switch! version)
+     (when-not (= version (current target))
+       (swap! used update target #(cons version %))))
+   version))
+
+(defn undo!
+  "Go back to the version used before this one. Returns it."
+  [target]
+  (target-of target)
+  (swap! used update target rest)
+  (let [version (current target)]
+    (switch! version)
+    version))
