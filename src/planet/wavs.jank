@@ -4,22 +4,17 @@
      (wavs/render! :places)
      (wavs/render-all!)
 
-   A scene is a vector of steps:
-     [:at strip]          jump to a strip (merged into the current one)
-     [:go seconds strip]  move there, rebuilding the wavetable 30 times a second
-     [:wait seconds]
-     [:on note] [:off note]
-     [:saw]               play a saw instead of terrain
-     [:mark name]         note the time; a picture is saved for terrain
-   Strip keys: :lat :lon :heading :width :length :tilt :morph
-   :align (:off :fundamental :best-match) :gain (:per-row :per-bank) :half?"
+   planet.scene describes the steps."
   (:require [clojure.string :as str]
             [planet.core :as planet]
-            [planet.params :as params])
+            [planet.params :as params]
+            [planet.scene :as scene])
   (:include "planet/offline.hpp" "host/live.hpp" "filesystem"))
 
-(def start-strip
-  {:lat -9.5 :lon 289 :heading 90 :width 8 :length 4 :tilt 0 :morph 0.5
+(def start
+  "The patch scenes start from."
+  {:level 1 :attack 0.01 :release 0.12
+   :lat -9.5 :lon 289 :heading 90 :width 8 :length 4 :tilt 0 :morph 0.5
    :align :off :gain :per-row :half? false})
 
 (defn- hold
@@ -88,8 +83,8 @@
 (defn- set-param! [k v]
   (cpp/.set (cpp/.-synth (cpp/planet.offline.it)) (cpp/cast cpp/int (params/index k)) (cpp/cast cpp/float v)))
 
-(defn- note-on! [note]
-  (cpp/.note_on (cpp/.-synth (cpp/planet.offline.it)) (cpp/cast cpp/int note) (cpp/cast cpp/float 0.8)))
+(defn- note-on! [note velocity]
+  (cpp/.note_on (cpp/.-synth (cpp/planet.offline.it)) (cpp/cast cpp/int note) (cpp/cast cpp/float velocity)))
 
 (defn- note-off! [note]
   (cpp/.note_off (cpp/.-synth (cpp/planet.offline.it)) (cpp/cast cpp/int note)))
@@ -105,8 +100,11 @@
 
 (def ^:private align-index {:off 0 :fundamental 1 :best-match 2})
 
-(defn- fly! [{:keys [lat lon heading width length tilt align gain half? morph]}]
-  (set-param! :morph morph)
+(defn- set-voice! [patch]
+  (doseq [k [:morph :level :attack :release]] (set-param! k (get patch k))))
+
+(defn- fly! [{:keys [lat lon heading width length tilt align gain half?] :as patch}]
+  (set-voice! patch)
   (cpp/planet.offline.fly (cpp/planet.live.world) (cpp/cast cpp/bool half?)
                           (cpp/cast cpp/double lat) (cpp/cast cpp/double lon) (cpp/cast cpp/double heading)
                           (cpp/cast cpp/double width) (cpp/cast cpp/double length) (cpp/cast cpp/double tilt)
@@ -115,33 +113,24 @@
 (defn- wait! [seconds]
   (cpp/.render (cpp/planet.offline.it) (cpp/cast cpp/int (* 48000 seconds))))
 
-(defn- between [a b x]
-  (reduce (fn [m [k v]] (assoc m k (+ (double (get a k)) (* x (- (double v) (double (get a k))))))) a b))
-
 (defn- play!
-  "Run a scene. Returns its marks: [[seconds name] ...]."
-  [scene picture-fn]
-  (set-param! :level 1)
-  (set-param! :attack 0.01)
-  (set-param! :release 0.12)
-  (set-param! :morph (:morph start-strip))
+  "Render the events of a scene. Returns its marks: [[seconds name] ...]."
+  [events picture-fn]
+  (set-voice! start)
   (cpp/.begin (cpp/planet.offline.it)) ; after the parameters, which it starts from
-  (loop [steps scene strip start-strip marks []]
-    (if-let [[op a b] (first steps)]
-      (case op
-        :at (let [s (merge strip a)] (fly! s) (recur (rest steps) s marks))
-        :go (let [n (int (* 30 a))]
-              (dotimes [i n]
-                (fly! (between strip b (/ (double (inc i)) n)))
-                (wait! (/ 1 30.0)))
-              (recur (rest steps) (merge strip b) marks))
-        :wait (do (wait! a) (recur (rest steps) strip marks))
-        :on (do (note-on! a) (recur (rest steps) strip marks))
-        :off (do (note-off! a) (recur (rest steps) strip marks))
-        :saw (do (play-saw!) (recur (rest steps) strip marks))
-        :mark (do (picture-fn a)
-                  (recur (rest steps) strip (conj marks [(seconds) a]))))
-      marks)))
+  (loop [es (seq events) patch start marks []]
+    (if-not es
+      marks
+      (let [[op a b] (first es)
+            patch (if (= :set op) (merge patch a) patch)]
+        (case op
+          :set (fly! patch)
+          :wait (wait! a)
+          :on (note-on! a (or b 0.8))
+          :off (note-off! a)
+          :saw (play-saw!)
+          :mark (picture-fn a))
+        (recur (next es) patch (if (= :mark op) (conj marks [(seconds) a]) marks))))))
 
 (defn render!
   "Render scene k (a key of `scenes`, or [name steps]) to dir as WAV, pictures
@@ -150,11 +139,12 @@
   ([k dir]
    (planet/load-map!)
    (let [[nm scene] (if (keyword? k) [(name k) (scenes k)] k)
+         events (scene/events scene start)
          base (str dir "/" nm)]
      (cpp/std.filesystem.create_directories (cpp/std.filesystem.path (cpp/cast cpp/std.string dir)))
-     (play! scene (fn [_] nil))
+     (play! events (fn [_] nil))
      (let [sum (cpp/planet.offline.checksum)
-           marks (play! scene #(cpp/planet.offline.write_picture
+           marks (play! events #(cpp/planet.offline.write_picture
                                  (cpp/cast cpp/std.string (str base "-" (str/replace % " " "-") ".bmp"))))
            peak (cpp/planet.offline.peak)
            ends (concat (map first (rest marks)) [(seconds)])
@@ -169,7 +159,7 @@
                                 marks ends)}]
        (when-not (cpp/planet.offline.write_wav (cpp/cast cpp/std.string (:file result)))
          (throw (ex-info (str "can't write " (:file result)) {})))
-       (spit (str base ".edn") (str (pr-str {:start start-strip :steps (vec scene) :result result}) "\n"))
+       (spit (str base ".edn") (str (pr-str {:start start :steps (vec scene) :result result}) "\n"))
        (assoc result :ok? (and (<= peak 1.0) (> peak 0.01) (< (:fade-step result) 1.5) (:repeatable? result)))))))
 
 (defn render-all! []

@@ -1,0 +1,62 @@
+(ns planet.scene-test
+  "Scenes as data, and played live on the null driver."
+  (:require [planet.audio :as audio]
+            [planet.check :refer [check finish! refused? sleep-ms]]
+            [planet.core :as planet]
+            [planet.patch :as patch]
+            [planet.scene :as scene]
+            [planet.wavs :as wavs])
+  (:include "host/live.hpp"))
+
+(defn- near? [a b] (< (abs (- a b)) 0.001))
+(defn- active [] (cpp/.active (cpp/planet.live.synth)))
+
+(defn -main [& _]
+  (let [start (patch/defaults)
+        bad? #(= 1 (count (scene/problems [%] start)))]
+    (check "expands a move"
+           (= [[:set {:width 2}] [:set {:width 3.0}] [:wait (/ 1 30.0)] [:set {:width 4.0}] [:wait (/ 1 30.0)] [:off 45]]
+              (scene/events [[:at {:width 2}] [:go 0.07 {:width 4}] [:off 45]] start)))
+    (check "duration" (near? 3.5 (scene/duration [[:at {}] [:go 2 {:width 4}] [:on 45] [:wait 1.5]])))
+    (doseq [step [[:jump] [:at {:cutoff 1}] [:at 3] [:at {:zoom 5}] [:go 0 {:width 2}] [:go 1 {:align true}] [:go 1 {:half? true}]
+                  [:go 1 {:world :earth}] [:wait -1] [:on 128] [:on 45 2] [:on 45 0] [:off] [:mark :x] :wait [:at {:gain 3}]]]
+      (check (str "refuses " (pr-str step)) (bad? step)))
+    (check "follows the world" (empty? (scene/problems [[:at {:world :earth :zoom 5}] [:at {:zoom 6}]] start)))
+    (check "a new world has another place" (bad? [:go 1 {:zoom 4}]))
+    (check "so it can't move from the old one"
+           (= 1 (count (scene/problems [[:at {:world :earth}] [:go 1 {:lat 30}]] start))))
+    (check "says which step" (= "step 1" (subs (first (scene/problems [[:wait 1] [:jump]] start)) 0 6)))
+    (doseq [[k s] wavs/scenes] (check (str "listening test " k) (empty? (scene/problems s wavs/start)))))
+
+  (check "needs the synth" (refused? #(scene/play! [[:wait 1]])))
+  (planet/start! {:driver :null})
+  (audio/reset-stats!)
+  (doseq [s [[[:saw]] [[:at {:align :fundamental}]] [[:at {:gain :per-bank}]] [[:at {:half? true}]]]]
+    (check (str "only in renders: " s) (refused? #(scene/play! s))))
+  (check "returns its length" (near? 0.8 (scene/play! [[:at {:width 2 :align :best-match}] [:on 45] [:go 0.5 {:width 6}] [:wait 0.2] [:off 45] [:wait 0.1]])))
+  (check "plays meanwhile" (scene/playing?))
+  (sleep-ms 200)
+  (planet/set! :tilt 0.5)
+  (check "note on" (= 1 (active)))
+  (check "on the way" (< 2 (planet/value :width) 6))
+  (let [t (cpp/planet.clock_seconds)]
+    (scene/wait!)
+    (check "ends on time" (< 0.45 (- (cpp/planet.clock_seconds) t) 0.7)))
+  (check "arrives" (and (not (scene/playing?)) (near? 6 (planet/value :width)) (near? 1 (planet/value :align))))
+  (check "leaves other knobs alone" (near? 0.5 (planet/value :tilt)))
+  (planet/set! :release 0.01)
+  (scene/play! [[:on 45] [:on 52] [:wait 60]])
+  (sleep-ms 150)
+  (check "holds two notes" (= 2 (active)))
+  (scene/play! [[:on 57] [:go 60 {:lon 300}]])
+  (sleep-ms 200)
+  (check "a new scene replaces the old one" (= 1 (active)))
+  (scene/stop!)
+  (sleep-ms 200)
+  (check "stop ends its notes" (and (= 0 (active)) (not (scene/playing?))))
+  (scene/play! [[:at {:world :earth :zoom 7}] [:wait 0.1] [:at {:world :mars}]])
+  (scene/wait!)
+  (check "visits Earth" (= :mars (planet/world)))
+  (check "no xruns" (zero? (:xruns (audio/stats))))
+  (planet/stop!)
+  (finish! "scenes as data and played live"))

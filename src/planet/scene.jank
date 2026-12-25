@@ -1,0 +1,183 @@
+(ns planet.scene
+  "Scenes: music and flights as data, played live here or rendered to a file by
+   planet.wavs.
+
+     (def journey [[:at {:lat -9.5 :lon 289 :width 8}] [:on 45]
+                   [:go 5 {:width 12}] [:go 5 {:tilt -0.8}]
+                   [:off 45] [:wait 1]])
+     (scene/play! journey)
+     (scene/stop!)
+
+   A scene is a sequence of steps:
+     [:at patch]          jump: use these values, keeping the others
+     [:go seconds patch]  move there evenly, 30 times a second
+     [:wait seconds]
+     [:on note] [:on note velocity] [:off note]
+     [:mark name]         names this moment in a render; ignored live
+   Patches are as in planet.patch. Only in renders: [:saw] plays a saw instead of
+   terrain, :align can be :fundamental, :gain :per-bank and :half? true."
+  (:require [planet.audio :as audio]
+            [planet.core :as planet]
+            [planet.patch :as patch])
+  (:include "host/clock.hpp" "unistd.h"))
+
+(def ^:private aligns {:off 0 :fundamental 1 :best-match 1})
+
+(defn- plain
+  "A scene's patch without what planet.patch doesn't know."
+  [p]
+  (cond-> (dissoc p :gain :half?)
+    (aligns (:align p)) (update :align aligns)))
+
+(defn- patch-problems [p world]
+  (if-not (map? p)
+    [(str "not a patch: " (pr-str p))]
+    (concat (patch/problems (plain p) world)
+            (when-not (contains? #{nil :per-row :per-bank} (:gain p)) [(str "no :gain " (pr-str (:gain p)))])
+            (when-not (contains? #{nil true false} (:half? p)) [":half? is true or false"]))))
+
+(defn- step-problems [[op a b :as step] now]
+  (let [n (count step)
+        time? #(and (number? %) (<= 0 % 86400))
+        note? #(and (integer? %) (<= 0 % 127))
+        world (:world now :mars)]
+    (case op
+      :at (if (= 2 n) (patch-problems a world) ["use [:at patch]"])
+      :go (cond
+            (not (and (= 3 n) (time? a) (pos? a))) ["use [:go seconds patch]"]
+            (seq (patch-problems b world)) (patch-problems b world)
+            :else (for [[k v] b
+                        :when (not (and (patch/number v) (patch/number (get now k)) (not (contains? #{:world :zoom :align :half?} k))))]
+                    (str "can't move " k " evenly; use :at" (when-not (contains? now k) ", as it has no value yet"))))
+      :wait (when-not (and (= 2 n) (time? a)) ["use [:wait seconds]"])
+      :on (when-not (and (<= 2 n 3) (note? a) (or (= 2 n) (and (number? b) (< 0 b) (<= b 1))))
+            ["use [:on note] or [:on note velocity], with note 0 to 127 and velocity up to 1"])
+      :off (when-not (and (= 2 n) (note? a)) ["use [:off note], with note 0 to 127"])
+      :saw (when-not (= 1 n) ["use [:saw]"])
+      :mark (when-not (and (= 2 n) (string? a)) ["use [:mark name]"])
+      [(str "no step " (pr-str op))])))
+
+(defn after
+  "The patch in use after a step or event. Changing world forgets the place, as
+   the other world has its own."
+  [now [op a b]]
+  (case op
+    (:at :set) (merge (if (= (:world now :mars) (:world a (:world now :mars)))
+                        now
+                        (apply dissoc now patch/place-keys))
+                      a)
+    :go (merge now b)
+    now))
+
+(defn problems
+  "What is wrong with a scene that starts from patch `start`, as a list of
+   strings with the number of the step, counted from 0."
+  [scene start]
+  (loop [i 0 steps (seq scene) now start found []]
+    (if-not steps
+      found
+      (let [step (first steps)
+            bad (if (vector? step) (vec (step-problems step now)) ["not a step"])]
+        (recur (inc i) (next steps)
+               (if (seq bad) now (after now step))
+               (into found (map #(str "step " i ", " (pr-str step) ": " %)) bad))))))
+
+(defn- on-the-way [now target x]
+  (into {} (map (fn [[k b]] (let [a (double (patch/number (get now k)))] [k (+ a (* x (- (double (patch/number b)) a)))]))) target))
+
+(defn events
+  "The scene as simple steps, starting from patch `start`: [:set patch] with only
+   the values that change, [:wait seconds], and :on, :off, :saw and :mark as in
+   the scene. Throws if the scene has problems."
+  [scene start]
+  (when-let [bad (seq (problems scene start))]
+    (throw (ex-info (first bad) {:problems (vec bad)})))
+  (loop [steps (seq scene) now start out []]
+    (if-not steps
+      out
+      (let [[op a b :as step] (first steps)]
+        (recur (next steps) (after now step)
+               (case op
+                 :at (conj out [:set a])
+                 :go (let [n (max 1 (int (* 30 a)))]
+                       (into out (mapcat (fn [i] [[:set (on-the-way now b (/ (double (inc i)) n))] [:wait (/ 1 30.0)]])) (range n)))
+                 (conj out step)))))))
+
+(defn duration
+  "Length of a scene in seconds."
+  [scene]
+  (reduce + 0 (map (fn [[op a]] (if (contains? #{:go :wait} op) a 0)) scene)))
+
+;; ---- live ----
+
+(defn- live-patch
+  "The patch as the live synth takes it. Throws for what only renders can do."
+  [p]
+  (when (or (= :fundamental (:align p)) (= :per-bank (:gain p)) (:half? p))
+    (throw (ex-info "only planet.wavs has :fundamental, :per-bank and :half?" {:patch p})))
+  (plain p))
+
+(defn- live-events [scene start]
+  (mapv (fn [[op a :as event]]
+          (case op
+            :set [:set (live-patch a)]
+            :saw (throw (ex-info "only planet.wavs has [:saw]" {}))
+            event))
+        (events scene start)))
+
+(defonce ^:private player (atom nil)) ; {:stop? atom, :done future}
+
+(defn playing? []
+  (boolean (when-let [p @player] (not (realized? (:done p))))))
+
+(defn wait!
+  "Wait until the scene ends. Throws if it failed."
+  []
+  (when-let [p @player] @(:done p))
+  nil)
+
+(defn stop!
+  "Stop the scene and end the notes it holds. The patch stays where it is."
+  []
+  (when-let [p @player]
+    (reset! (:stop? p) true)
+    @(:done p))
+  nil)
+
+(defn- sleep-until [t stop?]
+  (loop []
+    (let [left (- t (cpp/planet.clock_seconds))]
+      (when (and (pos? left) (not @stop?))
+        (cpp/usleep (cpp/cast cpp/int (* 1e6 (min left 0.02))))
+        (recur)))))
+
+(defn- run! [events stop?]
+  (let [held (atom #{})]
+    (try
+      ;; Counting from the start, so that delays don't add up.
+      (loop [es (seq events) t (cpp/planet.clock_seconds)]
+        (when (and es (not @stop?))
+          (let [[op a b] (first es)]
+            (case op
+              :set (planet/fly! a)
+              :wait (sleep-until (+ t a) stop?)
+              :on (do (swap! held conj a) (planet/note-on! a (or b 0.8)))
+              :off (do (swap! held disj a) (planet/note-off! a))
+              nil)
+            (recur (next es) (if (= :wait op) (+ t a) t)))))
+      (finally
+        (doseq [n @held] (planet/note-off! n))))
+    nil))
+
+(defn play!
+  "Play a scene on the running synth, starting from its patch now. Stops the
+   scene playing before. Returns its length in seconds without waiting; see
+   wait! and stop!. Knobs the scene doesn't use stay free."
+  [scene]
+  (when-not (audio/running?)
+    (throw (ex-info "start the synth first: (planet/start!)" {})))
+  (stop!)
+  (let [es (live-events scene (planet/state))
+        stop? (atom false)]
+    (reset! player {:stop? stop? :done (future (run! es stop?))})
+    (duration scene)))

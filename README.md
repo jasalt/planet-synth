@@ -54,6 +54,14 @@ Patches are plain maps; `planet.patch` compares, blends and varies them:
 (planet/fly! (patch/between here (assoc here :width 12 :tilt -0.8) 0.4))
 ```
 
+Scenes are data too: steps that jump, move, wait and play notes:
+
+```clojure
+(require '[planet.scene :as scene])
+(scene/play! [[:at here] [:on 45] [:go 8 {:width 12}] [:off 45] [:wait 1]])
+(scene/stop!)
+```
+
 In the window, drag the terrain or the overview map to fly. Drag knobs up and
 down (Shift: fine, double-click: default).
 
