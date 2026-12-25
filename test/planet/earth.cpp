@@ -13,6 +13,20 @@ int main(int argc, char **argv)
   auto here = [](map m, destination d) { return m.at(northing(d.lat), d.lon); };
   float canyon = here(earth_tiles::select({}, nullptr), {});
   assert(canyon > 600 && canyon < 1200);
+  // Every landmark plays at full level without streaming.
+  auto work = std::make_unique<scanner>();
+  auto b = std::make_unique<bank>();
+  for(landmark const &l : landmarks)
+  {
+    map const land = earth_tiles::select(l.place, nullptr);
+    work->scan(land, project(l.place, strip{}), *b);
+    double sum = 0;
+    for(int i = 0; i < rows * points; ++i) sum += double(b->data[i]) * b->data[i];
+    double const rms = std::sqrt(sum / (rows * points));
+    std::printf("%s offline: %.3f RMS%s\n", l.name, rms, land.periodic ? ", world map" : "");
+    assert(rms > 0.2);
+  }
+  assert(earth_tiles::select({27.988f, 86.925f, 10}, nullptr).periodic);
   assert(std::fabs(geographic(northing(85)) - 85) < 1e-6);
   engine e;
   flight f(e);

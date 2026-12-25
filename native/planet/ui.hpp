@@ -229,6 +229,18 @@ namespace planet
     d.AddPolyline(line, flight::shape_points, c.accent, 1.5f);
   }
 
+  // Say so when Earth plays the world map, which is almost flat when zoomed in.
+  inline void coarse_notice(earth_tiles const &tiles, palette const &c, ImVec2 at)
+  {
+    char const *text = !tiles.online ? "Coarse map: click Stream S3 for detail"
+                       : tiles.failed ? "Coarse map: detail failed to load"
+                                      : "Coarse map: loading detail";
+    ImVec2 const size = ImGui::CalcTextSize(text);
+    ImDrawList &d = *ImGui::GetWindowDrawList();
+    d.AddRectFilled(at, ImVec2(at.x + size.x + 12, at.y + size.y + 8), c.dim);
+    d.AddText(ImVec2(at.x + 6, at.y + 4), c.accent, text);
+  }
+
   // Terrain on top; overview, waveform and knobs below. The window is at least 800 x 480.
   inline void draw_ui(window &w, model &m)
   {
@@ -248,18 +260,22 @@ namespace planet
     {
       picture &p = m.terrain;
       p.lines = std::clamp(int(p.columns * high / wide), 40, 640);
+      bool coarse = false;
       auto view = m.view_code.load(std::memory_order_acquire);
       if(m.flying.earth_mode)
       {
         auto d = m.flying.place();
         auto patch = m.flying.tiles.current();
-        view(p, earth_tiles::select(d, patch), project(d, strip_of(m.synth)), m.synth.get(morph), c);
+        map const land = earth_tiles::select(d, patch);
+        coarse = land.periodic;
+        view(p, land, project(d, strip_of(m.synth)), m.synth.get(morph), c);
       }
       else view(p, m.world, strip_of(m.synth), m.synth.get(morph), c);
       ImGui::SetCursorScreenPos(ImVec2(gap, top));
       w.image(0, p.pixels.data(), p.columns, p.lines, wide, high);
       ImGui::SetCursorScreenPos(ImVec2(gap, top));
       drag_terrain(m, ImVec2(wide, high));
+      if(coarse) coarse_notice(m.flying.tiles, c, ImVec2(gap + 8, top + 8));
     }
 
     // The overview keeps the map's shape. In a narrow window it takes at most

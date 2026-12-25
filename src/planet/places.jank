@@ -9,9 +9,9 @@
   {:lat 85 :lon 180 :zoom [3 10]})
 
 (def landmarks
-  "In the order of the window's buttons. The first is where Earth starts. It must
-   be inside maps/canyon.png (zoom 8, x 48, y 100) to play offline. Zooms were
-   chosen for strong relief and a bright sound under the default strip."
+  "In the order of the window's buttons. The first is where Earth starts. To play
+   offline, each needs a tile in native/planet/earth.cpp (embedded_tiles) or
+   enough relief on the world map, as Mariana has. Zooms were chosen for strong relief and a bright sound under the default strip."
   [{:key :grand-canyon :name "Grand Canyon" :lat 36.1 :lon -112.1 :zoom 8}
    {:key :everest :name "Everest" :lat 27.988 :lon 86.925 :zoom 8}
    {:key :mariana :name "Mariana" :lat 11.35 :lon 142.2 :zoom 6}

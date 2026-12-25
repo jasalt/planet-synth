@@ -48,6 +48,8 @@ namespace planet
     void shutdown();
     void restore(std::shared_ptr<patch const> p);
     std::shared_ptr<patch const> current();
+    // The best map at hand for d: p, an embedded tile, or else globe(), which
+    // is coarse. Only globe() is periodic.
     static map select(destination d, std::shared_ptr<patch const> const &p);
   };
 }

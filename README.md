@@ -79,7 +79,7 @@ The Nix flake expects a `clojurenative` checkout next to this directory.
 
 ## Earth
 
-Click **Earth** for the embedded Grand Canyon preset. Choose a landmark or
+Click **Earth** for the Grand Canyon. The landmarks play offline. Choose one or
 click the world map, then drag the terrain for fine positioning. **− / +**
 change the scale. Earth uses Web Mercator (±85°); distances are approximate.
 Zoom stops at 10 because higher levels can lose the seabed.
@@ -87,7 +87,8 @@ Zoom stops at 10 because higher levels can lose the seabed.
 **Stream S3** opts this instance into network access. The server sees your IP
 and the visited tile coordinates. The plugin fetches a 3×3 neighbourhood and
 switches to it when complete. Until then it uses the previous patch if nearby,
-the embedded canyon tile or a very coarse world map (possibly almost silent).
+an embedded landmark tile or a very coarse world map (possibly almost silent;
+the window then says **Coarse map**).
 Toggle streaming off and on to retry. The PNG cache in
 `$XDG_CACHE_HOME/planet-synth` (default `~/.cache/planet-synth`, inside the
 app cache in Flatpak) has no size limit; remove it with the app closed if needed.

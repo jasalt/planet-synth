@@ -8,4 +8,6 @@
   .endm
   tile earth
   tile canyon
+  tile everest
+  tile fjords
   .section .note.GNU-stack,"",@progbits

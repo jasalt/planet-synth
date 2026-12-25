@@ -17,7 +17,7 @@
 #define STB_IMAGE_IMPLEMENTATION
 #include <stb/stb_image.h>
 
-extern "C" unsigned char const earth[], earth_end[], canyon[], canyon_end[];
+extern "C" unsigned char const earth[], earth_end[], canyon[], canyon_end[], everest[], everest_end[], fjords[], fjords_end[];
 
 namespace planet
 {
@@ -40,6 +40,26 @@ namespace planet
       }
       stbi_image_free(rgb);
       return result;
+    }
+
+    // Tiles for landmarks that are too small for the world map.
+    struct embedded { int z, x, y; unsigned char const *data, *end; };
+    embedded const embedded_tiles[] = {
+      { 8, 48, 100, canyon, canyon_end },
+      { 8, 189, 107, everest, everest_end },
+      { 7, 66, 36, fjords, fjords_end },
+    };
+    // Decoded once. nullptr if the tile is not embedded.
+    tile const *find_embedded(int z, int x, int y)
+    {
+      static auto const decoded = [] {
+        std::vector<tile> all;
+        for(auto const &t : embedded_tiles) all.push_back(decode(t.data, int(t.end - t.data)));
+        return all;
+      }();
+      for(std::size_t i = 0; i < decoded.size(); ++i)
+        if(auto const &t = embedded_tiles[i]; t.z == z && t.x == x && t.y == y) return &decoded[i];
+      return nullptr;
     }
 
     // Resolve only on opt-in: hosts need not ship curl to open the plugin.
@@ -137,7 +157,7 @@ namespace planet
     }
     tile fetch(int z, int x, int y, bool network)
     {
-      if(z == 8 && x == 48 && y == 100) return decode(canyon, canyon_end - canyon);
+      if(auto const *t = find_embedded(z, x, y)) return *t;
       auto const key = std::to_string(z) + "/" + std::to_string(x) + "/" + std::to_string(y) + ".png";
       if(memory.contains(key)) return memory.at(key);
       char const *custom = getenv("PLANET_TILES_URL");
@@ -251,9 +271,9 @@ namespace planet
   {
     if(p && p->z == d.zoom && std::abs((d.lon + 180.0) / span(d.zoom) - p->x - 0.5) < 0.95 &&
        std::abs((180 - northing(d.lat)) / span(d.zoom) - p->y - 0.5) < 0.95) return p->view();
-    static auto const local = decode(canyon, canyon_end - canyon);
-    if(d.zoom == 8 && col(d) == 48 && row(d) == 100)
-      return { local.data(), 256, 256, 180 - 100 * span(8), 48 * span(8) - 180, 256 / span(8) };
+    double const step = span(d.zoom);
+    if(auto const *t = find_embedded(d.zoom, col(d), row(d)))
+      return { t->data(), 256, 256, 180 - row(d) * step, col(d) * step - 180, 256 / step };
     return globe();
   }
 }
