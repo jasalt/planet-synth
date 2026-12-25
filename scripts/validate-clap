@@ -14,5 +14,5 @@ if [[ ! -x $tool || $(cat "$dir.version" 2>/dev/null) != "$version" ]]; then
   echo "$version" >"$dir.version"
 fi
 # The plugin has no RUNPATH, so libstdc++ must be found too.
-export LD_LIBRARY_PATH=$LD_LIBRARY_PATH:$(dirname "$(clang++ -print-file-name=libstdc++.so.6)")
+[[ $(uname) == Darwin ]] || export LD_LIBRARY_PATH=$LD_LIBRARY_PATH:$(dirname "$(clang++ -print-file-name=libstdc++.so.6)")
 "$tool" validate --only-failed target/planet-synth.clap

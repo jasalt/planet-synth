@@ -15,6 +15,14 @@
 
 extern "C" std::int16_t const planet_map_data[]; // map_data.S
 
+#ifdef __APPLE__
+namespace planet // window_mac.mm
+{
+  void *start_timer(void (*f)(void *), void *user);
+  void stop_timer(void *timer);
+}
+#endif
+
 namespace
 {
   std::atomic<planet::draw_fn> const ui_code{ &planet::draw_ui };
@@ -58,6 +66,7 @@ namespace
     uint32_t width{ 960 }, height{ 600 };
     clap_host_timer_support_t const *timers{};
     clap_id timer{ CLAP_INVALID_ID };
+    void *own_timer{}; // macOS, for hosts without timer support
     clap_host_params_t const *host_params{};
     edit_queue edits;
     clap_host_state_t const *host_state{};
@@ -128,8 +137,22 @@ namespace
     {
       if(timer != CLAP_INVALID_ID) timers->unregister_timer(host, timer);
       timer = CLAP_INVALID_ID;
+#ifdef __APPLE__
+      if(own_timer) planet::stop_timer(own_timer);
+      own_timer = nullptr;
+#endif
       window.close();
       shown.end_all();
+    }
+
+    void tick()
+    {
+      window.update(0);
+      if(flying.earth_mode && seen_revision != flying.tiles.revision)
+      {
+        seen_revision = flying.tiles.revision;
+        dirty();
+      }
     }
 
     void note_off(int key)
@@ -236,15 +259,26 @@ namespace
   }
   clap_plugin_note_ports_t const note_ports = { notes_count, notes_get };
 
-  // The window: X11, embedded in the host's. The host's timer drives it, so all
+#ifdef __APPLE__
+  constexpr char const *window_api = CLAP_WINDOW_API_COCOA;
+  std::uintptr_t handle_of(clap_window_t const *w) { return reinterpret_cast<std::uintptr_t>(w->cocoa); }
+#else
+  constexpr char const *window_api = CLAP_WINDOW_API_X11;
+  std::uintptr_t handle_of(clap_window_t const *w) { return w->x11; }
+#endif
+
+  // The window: X11 or Cocoa, embedded in the host's. The host's timer drives it, so all
   // of it runs on the main thread.
   bool g_supported(clap_plugin_t const *c, char const *api, bool floating)
   {
-    return self(c).timers && !floating && !std::strcmp(api, CLAP_WINDOW_API_X11);
+#ifndef __APPLE__
+    if(!self(c).timers) return false;
+#endif
+    return !floating && !std::strcmp(api, window_api);
   }
   bool g_preferred(clap_plugin_t const *, char const **api, bool *floating)
   {
-    *api = CLAP_WINDOW_API_X11;
+    *api = window_api;
     *floating = false;
     return true;
   }
@@ -281,12 +315,21 @@ namespace
   {
     auto &p = self(c);
     p.close_window();
-    if(!p.window.open("Planet Synth", int(p.width), int(p.height), parent->x11))
+    if(!p.window.open("Planet Synth", int(p.width), int(p.height), handle_of(parent)))
     {
       std::fprintf(stderr, "planet-synth: no window: %s\n", p.window.error());
       return false;
     }
+#ifdef __APPLE__
+    if(!p.timers || !p.timers->register_timer(p.host, 16, &p.timer))
+    {
+      p.timer = CLAP_INVALID_ID;
+      p.own_timer = planet::start_timer([](void *x) { static_cast<plugin *>(x)->tick(); }, &p);
+    }
+    return true;
+#else
     return p.timers->register_timer(p.host, 16, &p.timer);
+#endif
   }
   bool g_transient(clap_plugin_t const *, clap_window_t const *) { return false; }
   void g_title(clap_plugin_t const *, char const *) {}
@@ -483,13 +526,7 @@ namespace
   void t_tick(clap_plugin_t const *c, clap_id id)
   {
     auto &p = self(c);
-    if(id != p.timer) return;
-    p.window.update(0);
-    if(p.flying.earth_mode && p.seen_revision != p.flying.tiles.revision)
-    {
-      p.seen_revision = p.flying.tiles.revision;
-      p.dirty();
-    }
+    if(id == p.timer) p.tick();
   }
   clap_plugin_timer_support_t const timer_support = { t_tick };
 

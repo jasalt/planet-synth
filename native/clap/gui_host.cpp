@@ -1,12 +1,18 @@
 // Window test for the plugin, as a host would use it: embeds two instances in
-// X11 windows, drags in one of them, copies its state to the other, resizes, hides, closes and reopens. Plays both, with automation, all the time.
+// X11 or Cocoa windows, drags in one of them, copies its state to the other, resizes, hides, closes and reopens. Plays both, with automation, all the time.
 //   clap-gui-host plugin.clap
 #include "host/drag.hpp"
+#include "host/idle.hpp"
 
 #include <clap/clap.h>
 
-#include <X11/Xlib.h>
-#include <X11/Xutil.h>
+#ifdef __APPLE__ // compiled as Objective-C++ with ARC
+  #import <Cocoa/Cocoa.h>
+  #include <OpenGL/gl3.h>
+#else
+  #include <X11/Xlib.h>
+  #include <X11/Xutil.h>
+#endif
 #include <dlfcn.h>
 #include <unistd.h>
 
@@ -24,7 +30,13 @@
 
 namespace
 {
+#ifdef __APPLE__
+  constexpr char const *window_api = CLAP_WINDOW_API_COCOA;
+  using Window = NSView *;
+#else
+  constexpr char const *window_api = CLAP_WINDOW_API_X11;
   Display *display;
+#endif
   int failed = 0;
   void check(bool ok, char const *what)
   {
@@ -51,6 +63,7 @@ namespace
     Window parent{};
   };
   clap_id next_timer = 1;
+  bool offer_timers = true;
   instance &of(clap_host_t const *h) { return *static_cast<instance *>(h->host_data); }
   bool timer_add(clap_host_t const *h, uint32_t, clap_id *id)
   {
@@ -161,7 +174,7 @@ namespace
     static clap_host_state_t const state{ [](clap_host_t const *h) { ++of(h).dirty; } };
     if(!std::strcmp(id, CLAP_EXT_STATE)) return &state;
     if(!std::strcmp(id, CLAP_EXT_PARAMS)) return &host_params;
-    return std::strcmp(id, CLAP_EXT_TIMER_SUPPORT) ? nullptr : &timer_support;
+    return std::strcmp(id, CLAP_EXT_TIMER_SUPPORT) || !offer_timers ? nullptr : &timer_support;
   }
   void nothing(clap_host_t const *) {}
 
@@ -173,11 +186,19 @@ namespace
       for(auto *i : all) play(*i);
       for(auto *i : all)
         for(clap_id const id : std::set<clap_id>(i->timers)) i->ticks->on_timer(i->plugin, id);
+#ifdef __APPLE__
+      @autoreleasepool
+      {
+        while(NSEvent *e = [NSApp nextEventMatchingMask:NSEventMaskAny untilDate:nil inMode:NSDefaultRunLoopMode dequeue:YES])
+          [NSApp sendEvent:e];
+      }
+#else
       while(XPending(display))
       {
         XEvent e;
         XNextEvent(display, &e);
       }
+#endif
       usleep(16000);
     }
   }
@@ -196,8 +217,20 @@ namespace
   bool open(instance &i, int x)
   {
     uint32_t w = 0, h = 0;
-    if(!i.gui->is_api_supported(i.plugin, CLAP_WINDOW_API_X11, false)) return false;
-    if(!i.gui->create(i.plugin, CLAP_WINDOW_API_X11, false) || !i.gui->get_size(i.plugin, &w, &h)) return false;
+    if(!i.gui->is_api_supported(i.plugin, window_api, false)) return false;
+    if(!i.gui->create(i.plugin, window_api, false) || !i.gui->get_size(i.plugin, &w, &h)) return false;
+    clap_window_t cw{};
+    cw.api = window_api;
+#ifdef __APPLE__
+    NSWindow *const top = [[NSWindow alloc] initWithContentRect:NSMakeRect(x, 100, w, h)
+                                                      styleMask:NSWindowStyleMaskBorderless
+                                                        backing:NSBackingStoreBuffered
+                                                          defer:NO];
+    top.releasedWhenClosed = NO;
+    i.parent = top.contentView;
+    [top orderFront:nil];
+    cw.cocoa = (__bridge void *)i.parent;
+#else
     i.parent = XCreateSimpleWindow(display, DefaultRootWindow(display), x, 0, w, h, 0, 0, 0);
     // Not placed by the window manager: XGetImage fails for windows that are
     // partly off the screen.
@@ -206,19 +239,50 @@ namespace
     XChangeWindowAttributes(display, i.parent, CWOverrideRedirect, &unmanaged);
     XMapWindow(display, i.parent);
     XSync(display, False);
-    clap_window_t cw{};
-    cw.api = CLAP_WINDOW_API_X11;
     cw.x11 = i.parent;
+#endif
     return i.gui->set_parent(i.plugin, &cw) && i.gui->show(i.plugin);
   }
   void close(instance &i)
   {
     i.gui->destroy(i.plugin);
     check(i.timers.empty(), "timer removed on close");
+#ifdef __APPLE__
+    [i.parent.window close];
+    i.parent = nil;
+#else
     XDestroyWindow(display, i.parent);
     XSync(display, False);
+#endif
   }
 
+#ifdef __APPLE__
+  std::uintptr_t child(instance const &i)
+  {
+    return i.parent.subviews.count == 1 ? reinterpret_cast<std::uintptr_t>((__bridge void *)i.parent.subviews[0]) : 0;
+  }
+  // Every second point, from what the plugin's OpenGL view shows.
+  std::vector<unsigned long> pixels(instance const &i)
+  {
+    std::vector<unsigned long> out;
+    NSView *const w = i.parent.subviews.count == 1 ? i.parent.subviews[0] : nil;
+    if(!w || w.isHiddenOrHasHiddenAncestor || !w.window.isVisible) return out;
+    NSOpenGLView *gl = nil;
+    for(NSView *v in w.subviews)
+      if([v isKindOfClass:NSOpenGLView.class]) gl = (NSOpenGLView *)v;
+    if(!gl) return out;
+    int const scale = int(w.window.backingScaleFactor), wide = int(w.bounds.size.width) * scale, high = int(w.bounds.size.height) * scale;
+    std::vector<std::uint32_t> all(std::size_t(wide) * high);
+    [gl.openGLContext makeCurrentContext];
+    glReadBuffer(GL_FRONT);
+    glReadPixels(0, 0, wide, high, GL_RGBA, GL_UNSIGNED_BYTE, all.data());
+    glReadBuffer(GL_BACK);
+    [NSOpenGLContext clearCurrentContext];
+    for(int y = 0; y < high; y += 2 * scale)
+      for(int x = 0; x < wide; x += 2 * scale) out.push_back(all[std::size_t(high - 1 - y) * wide + x] & 0xFFFFFF);
+    return out;
+  }
+#else
   Window child(instance const &i)
   {
     Window root, parent, *list = nullptr, found = 0;
@@ -240,6 +304,7 @@ namespace
     XDestroyImage(m);
     return out;
   }
+#endif
   bool drawn(std::vector<unsigned long> const &p)
   {
     return std::set<unsigned long>(p.begin(), p.end()).size() > 20;
@@ -252,12 +317,28 @@ namespace
   }
 }
 
+// For host/mac.mm: events sent by drag() wait for run().
+void planet::idle(double seconds) { usleep(useconds_t(seconds * 1e6)); }
+void planet::idle_frames(int count) { idle(count / 60.0); }
+
 int main(int argc, char **argv)
 {
   if(argc < 2) return 2;
+  // macOS only: the plugin then needs a timer of its own.
+  offer_timers = argc < 3 || std::strcmp(argv[2], "--no-timers");
   std::setvbuf(stdout, nullptr, _IOLBF, 0);
+#ifdef __APPLE__
+  [NSApplication sharedApplication];
+  [NSApp setActivationPolicy:NSApplicationActivationPolicyAccessory];
+  [NSApp finishLaunching];
+  bool const display = NSScreen.mainScreen != nil;
+  // dlopen doesn't take bundles.
+  std::string const binary = std::string(argv[1]) + "/Contents/MacOS/planet-synth";
+  void *so = dlopen(binary.c_str(), RTLD_NOW | RTLD_LOCAL);
+#else
   display = XOpenDisplay(nullptr);
   void *so = dlopen(argv[1], RTLD_NOW | RTLD_LOCAL);
+#endif
   if(!display || !so)
   {
     std::printf("FAILED: %s\n", display ? dlerror() : "no display");
@@ -270,7 +351,11 @@ int main(int argc, char **argv)
     instance a, b;
     // Side by side if they fit: without a compositor, XGetImage can't read a
     // covered window. This also checks a parent that isn't at 0,0.
+#ifdef __APPLE__
+    int const beside = 100; // covered windows can be read
+#else
     int const beside = DisplayWidth(display, DefaultScreen(display)) >= 1920 ? 960 : 0;
+#endif
     create(a, factory);
     create(b, factory);
     bool const ok = a.gui && b.gui && a.state && b.state && open(a, 0) && open(b, beside);
@@ -326,6 +411,9 @@ int main(int argc, char **argv)
     check(value(b, 2) == 310 && pixels(b) != here, "host automation updates the window");
     check(b.edits.empty(), "and is not sent back");
 
+#ifdef __APPLE__ // the drop target is an X11 program
+    std::puts("SKIPPED on macOS: dragging the wavetable out");
+#else
     // Dragging the wavetable out, with a real pointer and a window to drop on.
     a.edits.clear();
     std::string const drop = "(target/drop-target " + std::to_string(child(a)) + " 880 104 take; echo done) > target/clap-drop.txt &";
@@ -340,6 +428,7 @@ int main(int argc, char **argv)
     check(dropped.starts_with("file:///") && dropped.find(".wt\r\nfinished 1") != std::string::npos, "the wavetable can be dragged out");
     check(a.edits.empty(), "without flying");
 
+#endif
     a.edits.clear();
     planet::test::drag(child(a), 35, 18, 35, 18);
     run({ &a, &b }, 200);
@@ -367,7 +456,11 @@ int main(int argc, char **argv)
     run({ &a, &b }, 150);
 
     check(a.gui->set_size(a.plugin, 800, 480), "resize");
+#ifdef __APPLE__
+    [a.parent.window setContentSize:NSMakeSize(800, 480)];
+#else
     XResizeWindow(display, a.parent, 800, 480);
+#endif
     run({ &a, &b }, 300);
     check(pixels(a).size() == 400 * 240 && drawn(pixels(a)), "draws at the new size");
     a.gui->hide(a.plugin);
@@ -417,7 +510,9 @@ int main(int argc, char **argv)
     check(a.timers.empty(), "timer removed on destroy");
   }
   entry->deinit();
+#ifndef __APPLE__
   XCloseDisplay(display);
+#endif
   std::printf(failed ? "%d checks failed\n" : "gui ok\n", failed);
   return failed != 0;
 }

@@ -7,7 +7,8 @@ cd "$(dirname "$0")/.."
 root=$PWD
 mkdir -p target
 source scripts/build-gui
-flags=(-std=c++20 -O2 -Wall -Wextra -I native "${gui_flags[@]}" $(pkg-config --cflags clap gl x11))
+flags=(-std=c++20 -O2 -Wall -Wextra -I native "${gui_flags[@]}" $(pkg-config --cflags clap))
+[[ $(uname) == Darwin ]] || flags+=($(pkg-config --cflags gl x11))
 
 # To load in hosts with an older glibc (Flatpak Bitwig): the classic TLS
 # dialect, no __isoc23_* imports (glibc_compat.cpp), and no RUNPATH into the
@@ -20,6 +21,47 @@ if [[ ! -f target/mars-64.i16 || -n $(find maps/mars-vm-128.i16 native/clap/halv
   mv -f target/mars-64.i16.tmp target/mars-64.i16
 fi
 clang -c -fPIC native/clap/map_data.S -o target/map_data.o
+if [[ $(uname) == Darwin ]]; then
+  # A bundle, as macOS hosts expect. It may use only system libraries, so that
+  # it loads without the Nix store.
+  out=target/planet-synth.clap
+  new=target/planet-synth.clap.tmp
+  rm -rf "$new" && mkdir -p "$new/Contents/MacOS"
+  clang++ "${flags[@]}" -fPIC -bundle -fvisibility=hidden -fobjc-arc -Wl,-exported_symbol,_clap_entry \
+    native/clap/plugin.cpp native/planet/window.cpp native/planet/earth.cpp native/planet/earth_data.S \
+    native/planet/file_drag_mac.mm native/planet/window_mac.mm target/map_data.o target/libgui.a "${gui_libs[@]}" -o "$new/Contents/MacOS/planet-synth"
+  bin=$new/Contents/MacOS/planet-synth
+  for l in $(otool -L "$bin" | tail -n +2 | awk '{print $1}' | grep '^/nix/store/.*/lib\(c++\|c++abi\)\.1\.dylib$' || true); do
+    install_name_tool -change "$l" "/usr/lib/${l##*/}" "$bin"
+  done
+  cat >"$new/Contents/Info.plist" <<'PLIST'
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0"><dict>
+  <key>CFBundleDevelopmentRegion</key><string>en</string>
+  <key>CFBundleExecutable</key><string>planet-synth</string>
+  <key>CFBundleIdentifier</key><string>org.planet-synth.clap</string>
+  <key>CFBundleInfoDictionaryVersion</key><string>6.0</string>
+  <key>CFBundleName</key><string>Planet Synth</string>
+  <key>CFBundlePackageType</key><string>BNDL</string>
+  <key>CFBundleVersion</key><string>1</string>
+</dict></plist>
+PLIST
+  # Changing the library paths broke the linker's signature.
+  /usr/bin/codesign --force --sign - "$new"
+  if otool -L "$bin" | tail -n +2 | grep -vE '^[[:space:]]+(/usr/lib|/System/Library)/' || otool -l "$bin" | grep LC_RPATH; then
+    echo "build-clap: not portable" >&2; exit 1
+  fi
+  if nm -gU "$bin" | grep -v ' _clap_entry$'; then
+    echo "build-clap: exports more than clap_entry" >&2; exit 1
+  fi
+  rm -rf "$out" && mv -f "$new" "$out"
+  clang++ "${flags[@]}" native/clap/test_host.cpp -o target/clap-host
+  clang++ "${flags[@]}" -fobjc-arc -x objective-c++ native/clap/gui_host.cpp native/host/mac.mm native/host/drag.cpp \
+    -framework Cocoa -framework OpenGL -o target/clap-gui-host
+  echo "$out: $(stat -c %s "$out/Contents/MacOS/planet-synth") bytes"
+  exit 0
+fi
 out=target/planet-synth.clap
 clang++ "${flags[@]}" -fPIC -shared -fvisibility=hidden -mtls-dialect=gnu -Wl,--no-undefined -Wl,--exclude-libs,ALL \
   native/clap/plugin.cpp native/planet/window.cpp native/planet/file_drag.cpp native/planet/earth.cpp native/planet/earth_data.S native/clap/glibc_compat.cpp \

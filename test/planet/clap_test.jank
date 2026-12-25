@@ -63,7 +63,9 @@
         log (slurp (nth simple 2))
         end (slurp (nth flown 2))
         typed (slurp (nth texts 2))]
-    (check "the map in the plugin" (zero? (cpp/planet.test.clap_map_checks "target/planet-synth.clap")))
+    (check "the map in the plugin" (zero? (cpp/planet.test.clap_map_checks
+                                             (str "target/planet-synth.clap"
+                                                  (when (zero? (cpp/std.system "test $(uname) = Darwin")) "/Contents/MacOS/planet-synth")))))
     (check "ports" (str/includes? log "audio-ports 1 note-ports 1"))
     (check "notes match the engine" (matches? simple 48000))
     (check "flight automation and reload match the engine" (matches? flown 48000))
@@ -73,4 +75,6 @@
     (doseq [s ["(-3.5°)" "(2.5°)" "(On)" "(250 ms)" "(1.5 s)"]]
       (check (str "typed value " s) (str/includes? typed s)))
     (sh! "PLANET_EXPORT_DIR=target/export-clap target/clap-gui-host target/planet-synth.clap > target/clap-gui.log 2>&1 || { cat target/clap-gui.log; false; }")
+    (when (zero? (cpp/std.system "test $(uname) = Darwin"))
+      (sh! "PLANET_EXPORT_DIR=target/export-clap target/clap-gui-host target/planet-synth.clap --no-timers > target/clap-gui.log 2>&1 || { cat target/clap-gui.log; false; }"))
     (finish! "clap plugin builds, is portable, matches the engine in flight, and its windows and state work")))

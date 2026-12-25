@@ -75,7 +75,11 @@ int main(int argc, char **argv)
 {
   if(argc < 4) return fail("usage: clap-host plugin.clap script out.f32 [sample-rate]");
   double const rate = argc > 4 ? std::atof(argv[4]) : 48000;
-  void *so = dlopen(argv[1], RTLD_NOW | RTLD_LOCAL);
+  std::string binary = argv[1];
+#ifdef __APPLE__ // dlopen doesn't take bundles
+  binary += "/Contents/MacOS/planet-synth";
+#endif
+  void *so = dlopen(binary.c_str(), RTLD_NOW | RTLD_LOCAL);
   if(!so) return fail(dlerror());
   auto const *entry = static_cast<clap_plugin_entry_t const *>(dlsym(so, "clap_entry"));
   if(!entry || !entry->init(argv[1])) return fail("no clap_entry");
