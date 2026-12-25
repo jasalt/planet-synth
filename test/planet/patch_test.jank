@@ -1,0 +1,43 @@
+(ns planet.patch-test
+  "Patches as plain maps. No map file, audio or window."
+  (:require [planet.check :refer [check finish! refused?]]
+            [planet.params :as params]
+            [planet.patch :as patch]))
+
+(defn- near? [a b] (< (abs (- a b)) 1e-4))
+
+(defn -main [& _]
+  (let [mars (patch/defaults)
+        earth (patch/defaults :earth)]
+    (check "defaults are usable" (and (empty? (patch/problems mars)) (empty? (patch/problems earth))))
+    (check "Earth starts at a landmark" (= [36.1 8] [(:lat earth) (:zoom earth)]))
+    (check "finds each problem" (= 3 (count (patch/problems {:cutoff 1 :lat "3" :zoom 5}))))
+    (check "no such world" (seq (patch/problems {:world :venus})))
+    (check "not a number" (seq (patch/problems {:lat (/ 0.0 0.0)})))
+    (check "a patch without a world is for the one given" (empty? (patch/problems {:zoom 5} :earth)))
+    (let [b (assoc mars :tilt -0.8 :width 12)
+          d (patch/diff mars b)]
+      (check "diff" (= {:tilt -0.8 :width 12} d))
+      (check "merging a diff" (= b (merge mars d)))
+      (check "no diff" (= {} (patch/diff b b))))
+    (let [a {:width 1 :tilt 0 :align false :heading 350 :attack 0.01}
+          b {:width 9 :tilt 1 :align true :heading 370 :attack 1}
+          mid (patch/between a b 0.5)]
+      (check (str "log knobs: " mid) (and (near? 3 (:width mid)) (near? 0.1 (:attack mid))))
+      (check "linear knobs" (and (near? 0.5 (:tilt mid)) (near? 360 (:heading mid))))
+      (check "switches" (= [0 1] [(:align (patch/between a b 0.4)) (:align mid)]))
+      (check "ends" (= [1 9] [(:width (patch/between a b 0)) (:width (patch/between a b 1))]))
+      (check "keys in one patch only" (= {:tilt 0 :width 5} (patch/between {:tilt 0} {:width 5} 0.5)))
+      (check "different worlds" (refused? #(patch/between mars earth 0.5)))
+      (check "bad patches" (refused? #(patch/between {:lat "3"} {:lat 1} 0.5))))
+    (let [many (repeatedly 200 #(patch/vary mars 0.2))
+          range-of (into {} (map (juxt :key :range) params/table))]
+      (check "varies" (< 100 (count (set (map :tilt many)))))
+      (check "stays in range"
+             (every? (fn [p] (every? (fn [[k [low high]]] (<= (- low 1e-4) (get p k) (+ high 1e-4))) range-of)) many))
+      (check "by no more than asked" (every? #(<= -0.4001 (:tilt %) 0.4001) many))
+      (check "leaves switches" (= #{0} (set (map :align many))))
+      (check "only the given keys" (every? #{:tilt} (keys (patch/diff mars (patch/vary mars 0.2 [:tilt])))))
+      (check "leaves the place on Earth"
+             (= (select-keys earth patch/place-keys) (select-keys (patch/vary earth 0.5) patch/place-keys)))))
+  (finish! "patch checks, differences, blends and variations"))

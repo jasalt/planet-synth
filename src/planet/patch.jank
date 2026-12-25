@@ -1,0 +1,104 @@
+(ns planet.patch
+  "Patches: plain maps of parameters and a world, as planet.core/state returns
+   and planet.core/fly! takes. Nothing here touches the running synth.
+
+     (def here (planet/state))
+     (def wide (assoc here :width 12 :tilt -0.8))
+     (patch/diff here wide)              ; {:width 12 :tilt -0.8}
+     (planet/fly! (patch/between here wide 0.4))
+     (planet/fly! (patch/vary here 0.1 [:width :tilt :heading]))"
+  (:require [planet.params :as params]
+            [planet.places :as places])
+  (:include "planet/values.hpp"))
+
+(def place-keys
+  "On Earth these are the place there. The parameters :lat and :lon are for
+   Mars only."
+  #{:lat :lon :zoom})
+
+(defn number
+  "A patch value as a number: true is 1 and false is 0. nil if it can't be used."
+  [v]
+  (let [x (cond (true? v) 1 (false? v) 0 :else v)]
+    (when (and (number? x) (< -1e9 x 1e9)) ; also refuses NaN
+      x)))
+
+(defn problems
+  "What is wrong with a patch, as a list of strings. Values out of range are
+   fine: fly! limits them. Without :world, the patch is for `world`."
+  ([patch] (problems patch :mars))
+  ([patch world]
+   (let [w (:world patch world)]
+     (concat
+       (when-not (#{:mars :earth} w) [(str "no world " (pr-str w) "; :mars or :earth")])
+       (mapcat (fn [[k v]]
+                 (cond
+                   (and (= :zoom k) (not= :earth w)) [":zoom is for Earth only"]
+                   (not (or (= :zoom k) (params/index k)))
+                   [(str "no parameter " (pr-str k) "; one of " (pr-str (mapv :key params/table)))]
+                   (nil? (number v)) [(str "not a usable number for " k ": " (pr-str v))]))
+               (dissoc patch :world))))))
+
+(defn defaults
+  "The patch a new instrument starts with, on :mars or :earth."
+  ([] (defaults :mars))
+  ([world]
+   (merge {:world world}
+          (into {} (map (juxt :key :default) params/table))
+          (when (= :earth world) (select-keys (first places/landmarks) place-keys)))))
+
+(defn diff
+  "The part of patch b that differs from a: (merge a (diff a b)) has all of b."
+  [a b]
+  (into {} (remove (fn [[k v]] (and (contains? a k) (= v (get a k)))) b)))
+
+;; Knob positions 0..1, on the scale the window and plugin hosts use.
+(defn- position [k v]
+  (cpp/planet.knob_position (cpp/aget cpp/planet.param_table (cpp/cast cpp/int (params/index k)))
+                            (cpp/cast cpp/double v)))
+(defn- at-position [k x]
+  (cpp/planet.knob_value (cpp/aget cpp/planet.param_table (cpp/cast cpp/int (params/index k)))
+                         (cpp/cast cpp/double x)))
+
+(def ^:private scales (into {} (map (juxt :key :scale) params/table)))
+
+(defn- blend [k a b x]
+  (let [a (number a) b (number b)]
+    (cond
+      (or (= a b) (<= x 0)) a
+      (>= x 1) b
+      (or (= :zoom k) (= :steps (scales k))) (if (< x 0.5) a b)
+      (and (= :log (scales k)) (pos? a) (pos? b))
+      (at-position k (+ (position k a) (* x (- (position k b) (position k a)))))
+      :else (+ a (* x (- b a))))))
+
+(defn- checked [patch]
+  (when-let [bad (seq (problems patch))]
+    (throw (ex-info (first bad) {:problems (vec bad)})))
+  patch)
+
+(defn between
+  "The patch x (0..1) of the way from a to b, as if turning the knobs. Switches
+   and :zoom change halfway. :heading goes through the numbers: from 350 to 370,
+   not to 10, for the short way. Keys missing from b stay as in a; keys only in b
+   are taken from b."
+  [a b x]
+  (checked a)
+  (let [world (:world a :mars)]
+    (when-not (= world (:world b world))
+      (throw (ex-info "the patches are for different worlds" {:worlds [world (:world b)]})))
+    (checked (assoc b :world world))
+    (into a (map (fn [[k v]] [k (if (and (not= :world k) (contains? a k)) (blend k (get a k) v x) v)]) b))))
+
+(defn vary
+  "The patch with its values moved at random, by up to `amount` (0..1) of the
+   knob's travel each way. Only the given keys, if any; switches stay, and so
+   does the place on Earth."
+  ([patch amount] (vary patch amount (keys patch)))
+  ([patch amount ks]
+   (checked patch)
+   (into patch
+         (for [k ks
+               :when (and (contains? patch k) (scales k) (not= :steps (scales k))
+                          (not (and (= :earth (:world patch)) (place-keys k))))]
+           [k (at-position k (max 0.0 (min 1.0 (+ (position k (number (get patch k))) (* amount (- (* 2 (rand)) 1))))))]))))
