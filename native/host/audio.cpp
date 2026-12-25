@@ -3,6 +3,12 @@
 
 #include <portaudio.h>
 
+#ifdef __APPLE__
+  #include <mach/mach.h>
+  #include <mach/mach_time.h>
+  #include <pthread.h>
+#endif
+
 #include <algorithm>
 #include <atomic>
 #include <chrono>
@@ -52,6 +58,20 @@ namespace planet::audio
       return paContinue;
     }
 
+    // For the null driver's thread. macOS may wake an ordinary thread 15 ms
+    // late; this gives it the same priority as a real audio thread there.
+    void be_punctual([[maybe_unused]] double period)
+    {
+#ifdef __APPLE__
+      mach_timebase_info_data_t t;
+      mach_timebase_info(&t);
+      auto ticks = [&](double seconds) { return std::uint32_t(seconds * 1e9 * t.denom / t.numer); };
+      thread_time_constraint_policy_data_t p{ ticks(period), ticks(period / 4), ticks(period / 2), 1 };
+      thread_policy_set(pthread_mach_thread_np(pthread_self()), THREAD_TIME_CONSTRAINT_POLICY,
+                        reinterpret_cast<thread_policy_t>(&p), THREAD_TIME_CONSTRAINT_POLICY_COUNT);
+#endif
+    }
+
     bool fail(PaError e)
     {
       last_error = Pa_GetErrorText(e);
@@ -89,6 +109,7 @@ namespace planet::audio
     rate = sr;
     null_run = true;
     null_thread = std::thread{ [frames, sr] {
+      be_punctual(frames / sr);
       std::vector<float> buf(frames);
       auto const period = std::chrono::nanoseconds(static_cast<long long>(1e9 * frames / sr));
       auto next = clock::now();
