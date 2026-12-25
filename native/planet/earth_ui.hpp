@@ -5,9 +5,6 @@
 
 namespace planet
 {
-  inline constexpr palette earth_colours{ 0xff20130b, 0xff64432a,
-    {0xff63341a, 0xffbd8650, 0xff659657, 0xff94b7cc, 0xfffffaf5}, 0xff62eaff, 0xffd5ecac, 0xff604d2d };
-
   inline void world_bar(model &m)
   {
     auto &f = m.flying;
@@ -19,12 +16,10 @@ namespace planet
     ImGui::SameLine();
     if(!f.earth_mode) { ImGui::TextUnformatted("Mars  /  Valles Marineris"); return; }
     ImGui::TextUnformatted("Earth");
-    struct landmark { char const *name; destination d; };
-    for(auto const &p : { landmark{"Grand Canyon", {}}, landmark{"Everest", {27.988f, 86.925f, 10}},
-                          landmark{"Mariana", {11.35f, 142.2f, 10}}, landmark{"Fjords", {61, 6.7f, 9}} })
+    for(landmark const &p : landmarks)
     {
       ImGui::SameLine();
-      if(ImGui::Button(p.name)) m.travel(p.d);
+      if(ImGui::Button(p.name)) m.travel(p.place);
     }
     auto d = f.place();
     ImGui::SameLine();

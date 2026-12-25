@@ -1,8 +1,9 @@
 (ns planet.params-test
-  "The parameter table and its generated header."
+  "The tables and their generated headers."
   (:require [clojure.string :as str]
             [planet.palette :as palette]
-            [planet.params :as params]))
+            [planet.params :as params]
+            [planet.places :as places]))
 
 (defn- rows
   "The table rows of a generated header, as a set."
@@ -17,6 +18,9 @@
     (check (str "table is valid: " (pr-str (params/problems t params/retired))) (not (broken? t params/retired)))
     (check "header is up to date; run scripts/generate" (= (slurp params/header-file) (params/cpp t params/retired)))
     (check "palette header is up to date; run scripts/generate" (= (slurp palette/header-file) (palette/header)))
+    (check "places header is up to date; run scripts/generate" (= (slurp places/header-file) (places/cpp places/landmarks)))
+    (check "bad landmarks" (every? #(seq (places/problems (update places/landmarks 1 merge %)))
+                                   [{:lat 86} {:lon 180} {:zoom 11} {:zoom 9.5} {:name "Fjords"} {:key :fjords}]))
     ;; Published IDs. Never edit these lines, only add to them.
     (check "IDs are unchanged"
            (= {:lat 1 :lon 2 :heading 3 :width 4 :length 5 :morph 6 :tilt 7 :align 8 :attack 9 :release 10 :level 11}
@@ -28,4 +32,4 @@
            (= :refused (try (params/cpp (assoc-in t [1 :id] 1) #{}) (catch cpp/jank.runtime.object_ref _ :refused))))
     (check "reordering keeps IDs" (= (rows (params/cpp t #{})) (rows (params/cpp (vec (reverse t)) #{}))))
     (check "rows found" (= (count t) (count (rows (params/cpp t #{})))))
-    (if (zero? @bad) (println "parameter table and generated header passed") (cpp/exit 1))))
+    (if (zero? @bad) (println "parameter, palette and landmark tables and generated headers passed") (cpp/exit 1))))

@@ -459,7 +459,7 @@ namespace
       planet::destination d;
       int xy[2];
       if(!read_all(s, &d, sizeof d) || !read_all(s, xy, sizeof xy) || !(std::abs(d.lat) <= planet::max_latitude) ||
-         !(std::abs(d.lon) <= 180) || d.zoom < planet::min_zoom || d.zoom > planet::max_zoom) return false;
+         !(std::abs(d.lon) <= planet::max_longitude) || d.zoom < planet::min_zoom || d.zoom > planet::max_zoom) return false;
       std::shared_ptr<planet::patch> patch;
       if(xy[0] != -1 || xy[1] != -1)
       {

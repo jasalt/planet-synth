@@ -1,21 +1,11 @@
 #pragma once
+#include "planet/places.hpp"
 #include "planet/scan.hpp"
 #include <atomic>
 #include <memory>
 
 namespace planet
 {
-  // Where Earth can be visited. Web Mercator has no poles, and higher zoom
-  // levels can lose the seabed.
-  constexpr int max_latitude = 85, min_zoom = 3, max_zoom = 10;
-
-  struct destination
-  {
-    float lat = 36.1f, lon = -112.1f;
-    int zoom = 8;
-    bool operator==(destination const &) const = default;
-  };
-
   // Mercator northing, in the same units as longitude. The scan and drag
   // geometry stays Cartesian; only the controls show geographic latitude.
   inline double northing(double lat) { return std::asinh(std::tan(lat * M_PI / 180)) * 180 / M_PI; }

@@ -5,12 +5,14 @@
      (planet/note-on! 57)
      (planet/fly! {:lat -9.5 :lon 289 :heading 90 :width 8})
      (planet/set! :morph 0.4)
+     (planet/travel! :everest)
      (planet/fly! {:world :earth :lat 27.988 :lon 86.925 :zoom 10})
      (planet/state)
      (planet/live-scan! \"...C++...\")    ; replace the scanner while it plays
      (planet/live-voice! \"...C++...\")   ; replace the voice while it plays"
   (:require [planet.audio :as audio]
-            [planet.params :as params])
+            [planet.params :as params]
+            [planet.places :as places])
   (:include "host/live.hpp" "host/midi.hpp"))
 
 (def map-file "maps/mars-vm-128.i16")
@@ -130,6 +132,13 @@
     (into {:world w}
           (map (fn [k] [k (value k)])
                (concat (map :key params/table) (when (= :earth w) [:zoom]))))))
+
+(defn travel!
+  "Go to an Earth landmark (see planet.places/landmarks), such as :everest."
+  [k]
+  (let [place (or (some #(when (= k (:key %)) %) places/landmarks)
+                  (throw (ex-info (str "no landmark " k "; one of " (pr-str (mapv :key places/landmarks))) {:landmark k})))]
+    (fly! (assoc (select-keys place place-keys) :world :earth))))
 
 (defn flight-stats
   "Wavetable rebuilds so far, ticks that had to wait for one, and build times."
