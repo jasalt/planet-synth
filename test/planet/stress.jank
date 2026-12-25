@@ -4,7 +4,7 @@
   (:require [planet.audio :as audio]
             [planet.core :as planet]
             [planet.ui :as ui])
-  (:include "planet/stress.hpp" "unistd.h" "cmath" "cstdlib"))
+  (:include "planet/stress.hpp" "host/idle.hpp" "cmath" "cstdlib"))
 
 (defn- wave [x] (cpp/std.sin (cpp/cast cpp/double x)))
 (defn- clicks [] (cpp/.load (cpp/& cpp/planet.stress.clicks)))
@@ -24,7 +24,7 @@
                     :tilt (+ -0.8 (* 0.2 (wave (* 0.021 t)))) ; dark, so that clicks stand out
                     :align (odd? (quot (int t) 60))})
       (when (= 50 (mod i 100)) (each-second!))
-      (cpp/usleep (cpp/int 10000)))))
+      (cpp/planet.idle (cpp/cast cpp/double 0.01)))))
 
 (defn- found-of
   "How many of 60 added jumps of this size the detector finds in flight."
@@ -33,13 +33,14 @@
     (fly-for! 0 60 #(cpp/.store (cpp/& cpp/planet.stress.inject) (cpp/cast cpp/float size)))
     (- (clicks) before)))
 
-(defn -main [& args]
-  (let [seconds (cpp/std.atoi (cpp/.c_str (cpp/cast cpp/std.string (str (or (first args) "600")))))]
-    (println "driver" (planet/start! {}) "seconds" seconds)
-    (cpp/planet.stress.attach)
-    (ui/open!)
+(defn- stress!
+  "Returns whether all went well."
+  [seconds]
+  (do
     (doseq [n [33 45 52 57]] (planet/note-on! n))
-    (cpp/usleep (cpp/int 1500000))
+    ;; Only now, as silence before the notes would count as a fault.
+    (cpp/planet.stress.attach)
+    (cpp/planet.idle (cpp/cast cpp/double 1.5))
     (audio/reset-stats!)
     (fly-for! 0 seconds (fn [] nil))
     (let [r {:clicks (clicks)
@@ -59,5 +60,18 @@
         (println "added jumps found, of 60: at 10% of peak" large ", at 3%" small)
         (if (and (>= large 57) (zero? (:clicks r)) (zero? (:xruns stats)) (zero? (:silent r)) (zero? (:not-finite r))
                  (zero? (:late flight)) (< (:max-build-ms flight) 33))
-          (do (println "stress passed") (cpp/exit 0))
-          (do (println "stress FAILED") (cpp/exit 1)))))))
+          (do (println "stress passed") true)
+          (do (println "stress FAILED") false))))))
+
+(defn -main [& args]
+  (let [seconds (cpp/std.atoi (cpp/.c_str (cpp/cast cpp/std.string (str (or (first args) "600")))))
+        result (atom nil)]
+    (println "driver" (planet/start! {}) "seconds" seconds)
+    (ui/open!)
+    ;; In another thread, as on macOS this one has to run the window, and slow
+    ;; drawing would then slow down the flight.
+    (future
+      (reset! result (try (if (stress! seconds) :passed :failed)
+                          (catch cpp/jank.runtime.object_ref e (println "stress FAILED:" (str e)) :failed))))
+    (while (nil? @result) (cpp/planet.idle (cpp/cast cpp/double 0.05)))
+    (cpp/exit (cpp/cast cpp/int (if (= :passed @result) 0 1)))))
