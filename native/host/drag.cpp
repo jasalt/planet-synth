@@ -1,9 +1,11 @@
-// See drag.hpp. In the library because Xlib's macros (None, Status) would
+// See drag.hpp; drag() for macOS is in mac.mm. In the library because Xlib's macros (None, Status) would
 // break later JIT compiles.
 #include "host/drag.hpp"
 
-#include <X11/Xlib.h>
-#include <unistd.h>
+#ifdef __linux__
+  #include <X11/Xlib.h>
+  #include <unistd.h>
+#endif
 
 #include <algorithm>
 #include <fstream>
@@ -11,6 +13,7 @@
 
 namespace planet::test
 {
+#ifdef __linux__
   bool drag(std::uintptr_t target, int x0, int y0, int x1, int y1)
   {
     Display *d = XOpenDisplay(nullptr);
@@ -39,6 +42,7 @@ namespace planet::test
     XCloseDisplay(d);
     return true;
   }
+#endif
 
   bool same_file(char const *a, char const *b)
   {

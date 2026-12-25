@@ -23,7 +23,7 @@
           }")
 
 (defn- click-link!
-  "Click the map link, and return the address that a stand-in xdg-open got."
+  "Click the map link, and return the address that a stand-in xdg-open (open on macOS) got."
   []
   (cpp/std.system "rm -f target/opened")
   (drag! 900 54 54)
@@ -38,11 +38,13 @@
   (sleep-ms 200)
   (slurp "target/drop.txt"))
 
+(def ^:private mac? (zero? (cpp/std.system "test $(uname) = Darwin")))
+
 (defn- files [] (cpp/std.system "exit $(ls 'target/export ui' | wc -l)"))
 
 (defn -main [& _]
   (cpp/std.system "rm -rf 'target/export ui'")
-  (cpp/std.system "mkdir -p target/stub && printf '#!/bin/sh\\nprintf %%s \"$1\" > target/opened\\n' > target/stub/xdg-open && chmod +x target/stub/xdg-open")
+  (cpp/std.system "mkdir -p target/stub && printf '#!/bin/sh\\nprintf %%s \"$1\" > target/opened\\n' > target/stub/xdg-open && chmod +x target/stub/xdg-open && cp -f target/stub/xdg-open target/stub/open")
   (cpp/planet.ui_test.use_stub)
   (planet/start! {:driver :null})
   (println "renderer:" (ui/open!))
@@ -158,13 +160,17 @@
     (planet/set! :width 9)
     (check "others get a number" (str/ends-with? (planet/export!) "289.00000 2.wt"))
     (planet/set! :width 8)
-    (let [got (drop! "take")]
-      (check (str "dropped: " got) (and (str/includes? got "/target/export%20ui/Mars%20-9.50000%20289.00000.wt\r\n")
-                                        (str/includes? got "finished 1"))))
-    (ui/screenshot! "target/ui-dropped.bmp")
-    (check "a target can refuse" (= "refused\n" (drop! "refuse")))
-    (check "Escape cancels" (= "left\n" (drop! "escape")))
-    (check "a target that closes does no harm" (= "closed\n" (drop! "close")))
+    ;; The drop target is an X11 program.
+    (if mac?
+      (println "SKIPPED on macOS: dragging the wavetable to another program")
+      (do
+        (let [got (drop! "take")]
+          (check (str "dropped: " got) (and (str/includes? got "/target/export%20ui/Mars%20-9.50000%20289.00000.wt\r\n")
+                                            (str/includes? got "finished 1"))))
+        (ui/screenshot! "target/ui-dropped.bmp")
+        (check "a target can refuse" (= "refused\n" (drop! "refuse")))
+        (check "Escape cancels" (= "left\n" (drop! "escape")))
+        (check "a target that closes does no harm" (= "closed\n" (drop! "close")))))
     (sleep-ms 200)
     (check "still drawing" (let [n (ui/frames)] (sleep-ms 200) (> (ui/frames) n)))
     (check "dragging it out doesn't fly" (= [-9.5 289.0] [(planet/value :lat) (planet/value :lon)])))

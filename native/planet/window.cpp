@@ -7,15 +7,26 @@
 #include <pugl/gl.h>
 #include <pugl/pugl.h>
 
-#include <GL/gl.h>
-
 #include <algorithm>
 #include <cstdio>
 
 namespace planet
 {
+#ifdef __APPLE__
+  void set_view_hidden(std::uintptr_t view, bool hidden); // window_mac.mm
+#endif
+
   namespace
   {
+    double scale_of([[maybe_unused]] PuglView const *view)
+    {
+#ifdef __APPLE__
+      return puglGetScaleFactor(view);
+#else
+      return 1;
+#endif
+    }
+
     PuglStatus on_event(PuglView *view, PuglEvent const *event)
     {
       static_cast<window *>(puglGetHandle(view))->handle(event);
@@ -30,7 +41,7 @@ namespace planet
     world = puglNewWorld(parent ? PUGL_MODULE : PUGL_PROGRAM, 0);
     if(!world)
     {
-      message = "can't connect to the X server";
+      message = "can't connect to the display";
       return false;
     }
     puglSetWorldString(world, PUGL_CLASS_NAME, "planet-synth");
@@ -39,8 +50,13 @@ namespace planet
     puglSetBackend(view, puglGlBackend());
     puglSetEventFunc(view, &on_event);
     puglSetViewString(view, PUGL_WINDOW_TITLE, title);
+    scale = scale_of(view);
+    w = int(w * scale);
+    h = int(h * scale);
     puglSetSizeHint(view, PUGL_DEFAULT_SIZE, PuglSpan(w), PuglSpan(h));
+#ifndef __APPLE__ // there Pugl would take these pixels for points; see below
     puglSetSizeHint(view, PUGL_MIN_SIZE, 800, 480);
+#endif
     puglSetViewHint(view, PUGL_RESIZABLE, 1);
     puglSetViewHint(view, PUGL_CONTEXT_VERSION_MAJOR, 3);
     puglSetViewHint(view, PUGL_CONTEXT_VERSION_MINOR, 3);
@@ -64,21 +80,30 @@ namespace planet
       close();
       return false;
     }
+#ifdef __APPLE__
+    if(!parent) puglSetSizeHint(view, PUGL_MIN_SIZE, PuglSpan(800 * scale), PuglSpan(480 * scale));
+#endif
     message = "";
     return true;
   }
 
   void window::show()
   {
+#ifdef __APPLE__
+    if(view && puglGetParentWindow(view)) set_view_hidden(native(), false);
+#endif
     if(view) puglShow(view, puglGetParentWindow(view) ? PUGL_SHOW_PASSIVE : PUGL_SHOW_RAISE);
   }
   void window::hide()
   {
+#ifdef __APPLE__
+    if(view && puglGetParentWindow(view)) set_view_hidden(native(), true);
+#endif
     if(view) puglHide(view);
   }
   void window::resize(int w, int h)
   {
-    if(view) puglSetSize(view, unsigned(w), unsigned(h));
+    if(view) puglSetSize(view, unsigned(w * scale), unsigned(h * scale));
   }
   void window::close()
   {
@@ -90,7 +115,18 @@ namespace planet
   }
   void window::update(double timeout)
   {
+#ifdef __APPLE__
+    // AppKit takes the button release that ends a drag.
+    bool const was = dragging.now() == file_drag::state::dragging;
     dragging.poll();
+    if(was && dragging.now() != file_drag::state::dragging && gui)
+    {
+      ImGui::SetCurrentContext(gui);
+      ImGui::GetIO().AddMouseButtonEvent(0, false);
+    }
+#else
+    dragging.poll();
+#endif
     if(world) puglUpdate(world, timeout);
   }
   std::uintptr_t window::native() const { return view ? puglGetNativeView(view) : 0; }
@@ -119,7 +155,7 @@ namespace planet
     // Several windows can share this thread, each with its own context.
     ImGui::SetCurrentContext(gui);
     ImGuiIO &io = ImGui::GetIO();
-    auto pointer = [&](double x, double y) { io.AddMousePosEvent(float(x), float(y)); };
+    auto pointer = [&](double x, double y) { io.AddMousePosEvent(float(x / scale), float(y / scale)); };
     switch(e.type)
     {
       case PUGL_UNREALIZE:
@@ -135,6 +171,7 @@ namespace planet
       case PUGL_CONFIGURE:
         width = e.configure.width;
         height = e.configure.height;
+        scale = scale_of(view); // another screen may differ
         break;
       case PUGL_UPDATE: puglPostRedisplay(view); break;
       case PUGL_EXPOSE: draw(); break;
@@ -178,7 +215,8 @@ namespace planet
   {
     ImGuiIO &io = ImGui::GetIO();
     double const now = puglGetTime(world);
-    io.DisplaySize = ImVec2(float(width), float(height));
+    io.DisplaySize = ImVec2(float(width / scale), float(height / scale));
+    io.DisplayFramebufferScale = ImVec2(float(scale), float(scale));
     io.DeltaTime = float(std::clamp(now - last, 0.0001, 0.25));
     last = now;
     ImGui_ImplOpenGL3_NewFrame();

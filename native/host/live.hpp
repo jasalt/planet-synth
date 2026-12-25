@@ -38,7 +38,8 @@ namespace planet::live
   // Saves the wavetable as a .wt file. Returns its path, or "" and sets error().
   std::string export_wt();
 
-  // The window has its own thread. Load the map before opening it. ui_code
+  // The window has its own thread; on macOS it uses the main thread, which must
+  // then keep calling planet::idle. Load the map before opening it. ui_code
   // draws it and can be replaced at any time.
   model &shown();
   int control_x(int param); // where the window shows a parameter, for tests
@@ -49,7 +50,7 @@ namespace planet::live
   void close_window();
   bool window_open();
   long window_frames();
-  std::uintptr_t window_id(); // X11
+  std::uintptr_t window_id(); // X11 window or NSView
   char const *window_renderer();
   bool screenshot(char const *path); // BMP of the next frame
 }

@@ -29,7 +29,8 @@ namespace planet
     ~window() { close(); }
     window(window const &) = delete;
 
-    // parent: X11 window to embed in, or 0 for a top-level window.
+    // parent: X11 window or NSView to embed in, or 0 for a top-level window.
+    // On macOS all calls must come from the main thread.
     bool open(char const *title, int width, int height, std::uintptr_t parent = 0);
     void show();
     void hide();
@@ -53,7 +54,10 @@ namespace planet
     bool drag_file(std::string const &path) { return dragging.begin(path, native()); }
     file_drag::state drag_state() const { return dragging.now(); }
 
-    int width{ 0 }, height{ 0 };
+    int width{ 0 }, height{ 0 }; // pixels
+    // Pixels per unit of the UI, and of the sizes given to open and resize. 1
+    // except on Retina screens.
+    double scale{ 1 };
     long frames{ 0 };
     // When set, the next frame is copied to `captured` (RGB, bottom row first).
     bool capture{ false };

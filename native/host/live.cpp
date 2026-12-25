@@ -2,6 +2,8 @@
 #include "host/live.hpp"
 
 #include "host/audio.hpp"
+#include "host/idle.hpp"
+#include "host/mac.hpp"
 #include "host/midi.hpp"
 #include "planet/ui.hpp"
 
@@ -9,6 +11,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <map>
+#include <memory>
 #include <mutex>
 #include <string>
 #include <thread>
@@ -150,7 +153,9 @@ namespace planet::live
     // Control calls come from the REPL, one at a time; `gate` guards the rest.
     std::mutex control, gate;
     std::condition_variable changed;
+#ifndef __APPLE__
     std::thread ui;
+#endif
     std::atomic<bool> stop{ false }, opened{ false };
     std::atomic<long> frames{ 0 };
     std::atomic<std::uintptr_t> id{ 0 };
@@ -176,9 +181,13 @@ namespace planet::live
       return std::fclose(f) == 0;
     }
 
-    void run_window()
+    // The window's thread calls these three.
+    std::unique_ptr<window> current;
+    std::string shot; // being taken
+    bool begin_window()
     {
-      window w(the_model, ui_code);
+      current = std::make_unique<window>(the_model, ui_code);
+      window &w = *current;
       bool const ok = w.open("Planet Synth", 960, 600);
       if(ok)
       {
@@ -199,36 +208,127 @@ namespace planet::live
         if(!ok) last_error = std::string("can't open a window: ") + w.error();
       }
       changed.notify_all();
-      std::string path;
-      while(ok && !stop && !w.wants_close())
+      return ok;
+    }
+    void step_window(double timeout)
+    {
+      window &w = *current;
       {
+        std::lock_guard const lock(gate);
+        if(shot.empty() && !wanted.empty())
         {
-          std::lock_guard const lock(gate);
-          if(path.empty() && !wanted.empty())
-          {
-            path = wanted;
-            w.captured.clear();
-            w.capture = true;
-          }
-        }
-        w.update(1 / 60.0);
-        frames = w.frames;
-        if(!path.empty() && !w.capture)
-        {
-          bool const good = save(w, path);
-          std::lock_guard const lock(gate);
-          path.clear();
-          wanted.clear();
-          saved = good;
-          changed.notify_all();
+          shot = wanted;
+          w.captured.clear();
+          w.capture = true;
         }
       }
-      w.close();
+      w.update(timeout);
+      frames = w.frames;
+      if(!shot.empty() && !w.capture)
+      {
+        bool const good = save(w, shot);
+        std::lock_guard const lock(gate);
+        shot.clear();
+        wanted.clear();
+        saved = good;
+        changed.notify_all();
+      }
+    }
+    void end_window()
+    {
+      current.reset();
+      shot.clear();
       std::lock_guard const lock(gate);
       opened = false;
       id = 0;
       wanted.clear();
       changed.notify_all();
+    }
+  }
+
+#ifdef __APPLE__
+  // The main thread runs the window, in idle(). Other threads ask it to and wait.
+  namespace
+  {
+    std::atomic<bool> asked{ false };
+    void run_main(double timeout)
+    {
+      if(asked.exchange(false) && !current && !begin_window()) end_window();
+      if(!current) mac::events(timeout);
+      else if(stop || current->wants_close()) end_window();
+      else step_window(timeout);
+    }
+    // Waits for the main thread, or runs it if this is the main thread.
+    template <class F>
+    bool wait_main(double seconds, F done)
+    {
+      if(!mac::on_main_thread())
+      {
+        std::unique_lock lock(gate);
+        return changed.wait_for(lock, std::chrono::duration<double>(seconds), done);
+      }
+      auto const until = std::chrono::steady_clock::now() + std::chrono::duration<double>(seconds);
+      auto ready = [&] {
+        std::lock_guard const lock(gate);
+        return done();
+      };
+      while(!ready())
+      {
+        if(std::chrono::steady_clock::now() > until) return false;
+        run_main(1 / 60.0);
+      }
+      return true;
+    }
+    // The main thread never waits for this, as its holder may wait for it.
+    std::unique_lock<std::mutex> take_control()
+    {
+      return mac::on_main_thread() ? std::unique_lock<std::mutex>() : std::unique_lock(control);
+    }
+  }
+
+  bool open_window()
+  {
+    auto const one = take_control();
+    if(opened) return true;
+    {
+      std::lock_guard const lock(gate);
+      stop = false;
+      started = false;
+      frames = 0;
+      last_error = "can't open a window: the main thread is busy";
+    }
+    asked = true;
+    if(!wait_main(10, [] { return started; })) asked = false;
+    return opened;
+  }
+  void close_window()
+  {
+    auto const one = take_control();
+    stop = true;
+    wait_main(5, [] { return !opened; });
+  }
+  bool screenshot(char const *path)
+  {
+    auto const one = take_control();
+    if(!opened) return false;
+    {
+      std::lock_guard const lock(gate);
+      saved = false;
+      wanted = path;
+    }
+    wait_main(3, [] { return wanted.empty(); });
+    std::lock_guard const lock(gate);
+    wanted.clear();
+    return saved;
+  }
+#else
+  namespace
+  {
+    void run_window()
+    {
+      if(begin_window())
+        while(!stop && !current->wants_close()) step_window(1 / 60.0);
+      end_window();
     }
   }
 
@@ -251,10 +351,6 @@ namespace planet::live
     stop = true;
     if(ui.joinable()) ui.join();
   }
-  bool window_open() { return opened; }
-  long window_frames() { return frames; }
-  std::uintptr_t window_id() { return id; }
-  char const *window_renderer() { return renderer.c_str(); }
   bool screenshot(char const *path)
   {
     std::lock_guard const one(control);
@@ -266,4 +362,30 @@ namespace planet::live
     wanted.clear();
     return saved;
   }
+#endif
+
+  bool window_open() { return opened; }
+  long window_frames() { return frames; }
+  std::uintptr_t window_id() { return id; }
+  char const *window_renderer() { return renderer.c_str(); }
+}
+
+void planet::idle_frames(int count)
+{
+  for(long const from = live::frames; live::opened && live::frames < from + count;) idle(1 / 60.0);
+}
+
+void planet::idle(double seconds)
+{
+#ifdef __APPLE__
+  if(mac::on_main_thread())
+  {
+    using clock = std::chrono::steady_clock;
+    auto const until = clock::now() + std::chrono::duration<double>(seconds);
+    for(double left; (left = std::chrono::duration<double>(until - clock::now()).count()) > 0;)
+      live::run_main(std::min(left, 1 / 60.0));
+    return;
+  }
+#endif
+  std::this_thread::sleep_for(std::chrono::duration<double>(seconds));
 }

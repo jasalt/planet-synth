@@ -2,11 +2,12 @@
   "./dev: start audio and an nREPL server, then wait."
   (:require [planet.core :as planet]
             [jank.nrepl.server.core :as nrepl])
-  (:include "unistd.h"))
+  (:include "host/idle.hpp"))
 
 (defn -main [& args]
   @(nrepl/background-main)
   (println "audio driver:" (planet/start! {:driver (if (some #{"--null"} args) :null :auto)}))
   (println "midi devices:" (or (planet/midi!) "MIDI is not available"))
+  ;; On macOS this runs the window.
   (while true
-    (cpp/usleep (cpp/cast cpp/int 100000))))
+    (cpp/planet.idle (cpp/cast cpp/double 0.1))))

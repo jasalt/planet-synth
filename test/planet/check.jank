@@ -1,6 +1,6 @@
 (ns planet.check
   "Helpers for the tests: note failed checks, then report once with finish!."
-  (:include "unistd.h"))
+  (:include "host/idle.hpp" "cstdlib"))
 
 (defonce ^:private failures (atom 0))
 
@@ -16,7 +16,7 @@
   [f]
   (= :refused (try (f) (catch cpp/jank.runtime.object_ref _ :refused))))
 
-(defn sleep-ms [ms] (cpp/usleep (cpp/cast cpp/int (* 1000 ms))))
+(defn sleep-ms [ms] (cpp/planet.idle (cpp/cast cpp/double (/ ms 1000.0))))
 
 (defn finish!
   "End the test. Prints that `what` passed, which run-tests looks for, or exits
