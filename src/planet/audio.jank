@@ -50,3 +50,20 @@
   [src]
   (eval (list 'cpp/raw src))
   nil)
+
+(defn install-cpp!
+  "Compile definitions in a fresh namespace inside planet, then run the C++
+   expression install there. Installed code is never freed, as other threads
+   may still use it."
+  [header definitions install]
+  (compile-cpp!
+   (str "#include \"" header "\"\n"
+        "namespace planet::" (next-version!) " {\n"
+        definitions "\n"
+        "  static bool set = ((void)(" install "), true);\n}")))
+
+(defn live-code!
+  "Compile a function called code, with these C++ parameters and body, and
+   install it; see install-cpp!."
+  [header parameters body install]
+  (install-cpp! header (str "  inline void code(" parameters ") {\n" body "\n  ;}") install))

@@ -33,11 +33,9 @@
 (defn- source!
   "Compile a source that records value v, and install it."
   [v]
-  (let [n (audio/next-version!)]
-    (audio/compile-cpp!
-     (str "namespace planet::" n " {\n"
-          "  inline void source(float *out, int n) { host_test::last = " v "; for(int i = 0; i < n; ++i) out[i] = 0.1f; }\n"
-          "  static bool set = (audio::set_source(&source), true);\n}"))))
+  (audio/live-code! "host/audio.hpp" "float *out, int n"
+                    (str "host_test::last = " v "; for(int i = 0; i < n; ++i) out[i] = 0.1f;")
+                    "audio::set_source(&code)"))
 
 (defn -main [& _]
   (check "null driver" (= :null (audio/start! {:driver :null :frames 128})))

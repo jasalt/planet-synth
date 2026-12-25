@@ -154,22 +154,19 @@
    work (planet::scanner&), m (planet::map const&), s (planet::strip const&)
    and out (planet::bank&) in scope. It runs on the worker thread."
   [body]
-  (let [n (audio/next-version!)]
-    (audio/compile-cpp!
-     (str "#include \"host/live.hpp\"\n"
-          "namespace planet::" n " {\n"
-          "  inline void code(scanner &work, map const &m, strip const &s, bank &out) {\n" body "\n  }\n"
-          "  static bool set = (live::flying().code.store(&code), true);\n}"))))
-(defn reset-scan! [] (live-scan! "scan_strip(work, m, s, out);"))
+  (audio/live-code! "host/live.hpp" "scanner &work, map const &m, strip const &s, bank &out" body
+                    "live::flying().code.store(&code)"))
+(defn reset-scan! []
+  (cpp/.store (cpp/.-code (cpp/planet.live.flying)) cpp/planet.scan_strip)
+  nil)
 
 (defn live-voice!
   "Compile a new voice and switch to it at the next block. body is C++ with
    v (planet::voice&), b (planet::block const&), out and n in scope; see
    voice_fn in native/planet/engine.hpp."
   [body]
-  (let [n (audio/next-version!)]
-    (audio/compile-cpp!
-     (str "#include \"host/live.hpp\"\n"
-          "namespace planet::" n " {\n"
-          "  inline void code(voice &v, block const &b, float *out, int n) {\n" body "\n  }\n"
-          "  static bool set = (live::synth().voice_code.store(&code), true);\n}"))))
+  (audio/live-code! "host/live.hpp" "voice &v, block const &b, float *out, int n" body
+                    "live::synth().voice_code.store(&code)"))
+(defn reset-voice! []
+  (cpp/.store (cpp/.-voice_code (cpp/planet.live.synth)) cpp/planet.terrain_voice)
+  nil)
