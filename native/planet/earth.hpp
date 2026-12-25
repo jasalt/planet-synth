@@ -5,6 +5,10 @@
 
 namespace planet
 {
+  // Where Earth can be visited. Web Mercator has no poles, and higher zoom
+  // levels can lose the seabed.
+  constexpr int max_latitude = 85, min_zoom = 3, max_zoom = 10;
+
   struct destination
   {
     float lat = 36.1f, lon = -112.1f;

@@ -45,8 +45,8 @@ namespace planet
     engine &synth;
     earth_tiles tiles;
     std::atomic<bool> earth_mode{ false };
-    std::atomic<float> lat{ 36.1f }, lon{ -112.1f };
-    std::atomic<int> zoom{ 8 };
+    std::atomic<float> lat{ destination{}.lat }, lon{ destination{}.lon };
+    std::atomic<int> zoom{ destination{}.zoom };
     destination place() const { return { lat, lon, zoom }; }
     // Go to Earth or Mars. Permission to stream ends with the visit.
     void enter(bool earth)
@@ -57,9 +57,9 @@ namespace planet
     }
     void visit(destination d)
     {
-      lat = std::clamp(d.lat, -85.0f, 85.0f);
+      lat = std::clamp(d.lat, float(-max_latitude), float(max_latitude));
       lon = d.lon - 360 * std::floor((d.lon + 180) / 360);
-      zoom = std::clamp(d.zoom, 3, 10);
+      zoom = std::clamp(d.zoom, min_zoom, max_zoom);
     }
     std::atomic<bool> offline{ false };
     std::atomic<scan_fn> code{ &scan_strip }; // a new one rebuilds the bank

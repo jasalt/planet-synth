@@ -70,7 +70,7 @@ namespace planet
       for(int y = 0; y < p.lines; ++y)
         for(int x = 0; x < p.columns; ++x)
         {
-          auto h = base.at(northing(85 - 170.0*(y+.5)/p.lines), 360.0*(x+.5)/p.columns - 180);
+          auto h = base.at(northing(max_latitude * (1 - 2*(y+.5)/p.lines)), 360.0*(x+.5)/p.columns - 180);
           p.pixels[y*p.columns+x] = land_colour(earth_colours, h, 0.9f);
         }
       m.overview_colours = &earth_colours;
@@ -83,10 +83,10 @@ namespace planet
     if(ImGui::IsItemActive() || ImGui::IsItemDeactivated())
     {
       auto to = ImGui::GetIO().MousePos;
-      d.lat = 85 - 170*(to.y-at.y)/size.y;
+      d.lat = max_latitude * (1 - 2*(to.y-at.y)/size.y);
       d.lon = 360*(to.x-at.x)/size.x - 180;
       m.travel(d);
     }
-    ImGui::GetWindowDrawList()->AddCircle({at.x + (d.lon+180)*size.x/360, at.y + (85-d.lat)*size.y/170}, 5, earth_colours.accent, 12, 2);
+    ImGui::GetWindowDrawList()->AddCircle({at.x + (d.lon+180)*size.x/360, at.y + (max_latitude-d.lat)*size.y/(2*max_latitude)}, 5, earth_colours.accent, 12, 2);
   }
 }

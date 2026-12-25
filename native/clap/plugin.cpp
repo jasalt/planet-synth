@@ -416,7 +416,7 @@ namespace
     auto const v = values(p);
     bool const earth = p.flying.earth_mode;
     state_header const h{ { 'P', 'L', 'N', 'T' }, earth ? 3u : 2u, planet::param_count };
-    state_source const from{ earth ? 2u : planet::mars_id, planet::scanner_version };
+    state_source const from{ earth ? planet::earth_id : planet::mars_id, planet::scanner_version };
     if(!write_all(s, &h, sizeof h) || !write_all(s, &from, sizeof from)) return false;
     for(int k = 0; k < planet::param_count; ++k)
     {
@@ -445,7 +445,7 @@ namespace
     state_source from{ planet::mars_id, 1 };
     if(h.version >= 2 && !read_all(s, &from, sizeof from)) return false;
     bool const earth = h.version == 3;
-    if(from.map != (earth ? 2u : planet::mars_id)) return false;
+    if(from.map != (earth ? planet::earth_id : planet::mars_id)) return false;
     auto v = values(p);
     for(uint32_t i = 0; i < h.count; ++i)
     {
@@ -458,8 +458,8 @@ namespace
     {
       planet::destination d;
       int xy[2];
-      if(!read_all(s, &d, sizeof d) || !read_all(s, xy, sizeof xy) || !(std::abs(d.lat) <= 85) ||
-         !(std::abs(d.lon) <= 180) || d.zoom < 3 || d.zoom > 10) return false;
+      if(!read_all(s, &d, sizeof d) || !read_all(s, xy, sizeof xy) || !(std::abs(d.lat) <= planet::max_latitude) ||
+         !(std::abs(d.lon) <= 180) || d.zoom < planet::min_zoom || d.zoom > planet::max_zoom) return false;
       std::shared_ptr<planet::patch> patch;
       if(xy[0] != -1 || xy[1] != -1)
       {

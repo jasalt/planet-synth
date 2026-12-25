@@ -107,8 +107,8 @@ namespace planet
       float &v = i == latitude ? d.lat : d.lon;
       char text[32];
       std::snprintf(text, sizeof text, "%.3f°", v);
-      float const limit = i == latitude ? 85 : 180;
-      if(knob(p.name, v, -limit, limit, i == latitude ? 36.1f : -112.1f, knob_radius, text, i == longitude)) m.travel(d);
+      float const limit = i == latitude ? max_latitude : 180;
+      if(knob(p.name, v, -limit, limit, i == latitude ? destination{}.lat : destination{}.lon, knob_radius, text, i == longitude)) m.travel(d);
       return;
     }
     float v = m.synth.get(i);
