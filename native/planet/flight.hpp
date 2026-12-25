@@ -48,6 +48,13 @@ namespace planet
     std::atomic<float> lat{ 36.1f }, lon{ -112.1f };
     std::atomic<int> zoom{ 8 };
     destination place() const { return { lat, lon, zoom }; }
+    // Go to Earth or Mars. Permission to stream ends with the visit.
+    void enter(bool earth)
+    {
+      if(earth == earth_mode) return;
+      tiles.online = false;
+      earth_mode = earth;
+    }
     void visit(destination d)
     {
       lat = std::clamp(d.lat, -85.0f, 85.0f);

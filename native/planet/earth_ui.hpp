@@ -13,8 +13,7 @@ namespace planet
     auto &f = m.flying;
     if(ImGui::Button(f.earth_mode ? "Mars" : "Earth", {66, 22}))
     {
-      f.earth_mode = !f.earth_mode;
-      f.tiles.online = false;
+      f.enter(!f.earth_mode);
       m.changed();
     }
     ImGui::SameLine();

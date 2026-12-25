@@ -5,6 +5,7 @@
      (planet/note-on! 57)
      (planet/fly! {:lat -9.5 :lon 289 :heading 90 :width 8})
      (planet/set! :morph 0.4)
+     (planet/fly! {:world :earth :lat 27.988 :lon 86.925 :zoom 10})
      (planet/state)
      (planet/live-scan! \"...C++...\")    ; replace the scanner while it plays
      (planet/live-voice! \"...C++...\")   ; replace the voice while it plays"
@@ -22,7 +23,7 @@
   :loaded)
 
 (defn elevation
-  "Height in metres at lat/lon (degrees north and east)."
+  "Height on Mars in metres at lat/lon (degrees north and east)."
   [lat lon]
   (load-map!)
   (cpp/.at (cpp/planet.live.world) (cpp/cast cpp/double lat) (cpp/cast cpp/double lon)))
@@ -60,32 +61,75 @@
   (or (params/index k)
       (throw (ex-info (str "no parameter " k "; one of " (pr-str (mapv :key params/table))) {:param k}))))
 
-(defn value
-  "The value of parameter k."
-  [k]
-  (cpp/.get (cpp/planet.live.synth) (cpp/cast cpp/int (param-index k))))
+;; On Earth, :lat, :lon and :zoom are the place there. The parameters :lat and
+;; :lon are for Mars only and keep their values meanwhile.
+(def ^:private place-keys #{:lat :lon :zoom})
 
-(defn set!
-  "Set parameter k (see planet.params/table). Values are kept in range; for
-   :align, true and false work too. Returns the value now in use."
-  [k v]
-  (let [i (param-index k)
-        x (cond (true? v) 1 (false? v) 0 :else v)]
-    (when-not (number? x)
-      (throw (ex-info (str "not a number: " (pr-str v)) {:param k :value v})))
-    (cpp/.set (cpp/planet.live.synth) (cpp/cast cpp/int i) (cpp/cast cpp/float x))
-    (value k)))
+(defn world
+  "The world in use, :mars or :earth."
+  []
+  (if (cpp/.load (cpp/.-earth_mode (cpp/planet.live.flying))) :earth :mars))
+
+(defn- earth-place []
+  (let [d (cpp/.place (cpp/planet.live.flying))]
+    {:lat (cpp/.-lat d) :lon (cpp/.-lon d) :zoom (cpp/.-zoom d)}))
+
+(defn- visit! [{:keys [lat lon zoom]}]
+  (cpp/.visit (cpp/planet.live.flying)
+              (cpp/planet.destination (cpp/cast cpp/float lat) (cpp/cast cpp/float lon) (cpp/cast cpp/int zoom)))
+  nil)
+
+(defn- checked
+  "v as a number for k in world w; throws if k or v can't be used there."
+  [w k v]
+  (when-not (if (= :zoom k) (= :earth w) (param-index k))
+    (throw (ex-info ":zoom is for Earth only" {:param k})))
+  (let [x (cond (true? v) 1 (false? v) 0 :else v)]
+    (when-not (and (number? x) (< -1e9 x 1e9)) ; also refuses NaN
+      (throw (ex-info (str "not a usable number: " (pr-str v)) {:param k :value v})))
+    x))
+
+(defn value
+  "The value of parameter k in this world."
+  [k]
+  (if (and (= :earth (world)) (place-keys k))
+    (k (earth-place))
+    (do (checked (world) k 0)
+        (cpp/.get (cpp/planet.live.synth) (cpp/cast cpp/int (param-index k))))))
 
 (defn fly!
-  "Set several parameters, such as {:lat -9.5 :lon 289 :heading 90 :width 8}."
+  "Set several parameters, such as {:lat -9.5 :lon 289 :heading 90 :width 8}.
+   {:world :earth} or {:world :mars} also changes world. On Earth, :lat (-85 to
+   85), :lon (-180 to 180) and :zoom (3 to 10) set the place. Changes nothing if
+   any key or value can't be used. Returns the values now in use. Never turns
+   streaming on; changing world turns it off."
   [params]
-  (doseq [k (keys params)] (param-index k)) ; all or nothing
-  (reduce (fn [m [k v]] (assoc m k (set! k v))) {} params))
+  (let [w (:world params (world))
+        _ (when-not (#{:mars :earth} w)
+            (throw (ex-info (str "no world " (pr-str w) "; :mars or :earth") {:world w})))
+        xs (into {} (map (fn [[k v]] [k (checked w k v)]) (dissoc params :world)))
+        place (when (= :earth w) (select-keys xs place-keys))]
+    ;; The place first, so that arriving on Earth doesn't scan the old one.
+    (when (seq place) (visit! (merge (earth-place) place)))
+    (doseq [[k x] (if (= :earth w) (apply dissoc xs place-keys) xs)]
+      (cpp/.set (cpp/planet.live.synth) (cpp/cast cpp/int (param-index k)) (cpp/cast cpp/float x)))
+    (cpp/.enter (cpp/planet.live.flying) (cpp/cast cpp/bool (= :earth w)))
+    (into (if (:world params) {:world w} {}) (map (fn [k] [k (value k)]) (keys xs)))))
+
+(defn set!
+  "Set parameter k (see planet.params/table), or the place on Earth; see fly!.
+   Values are kept in range; for :align, true and false work too. Returns the
+   value now in use."
+  [k v]
+  (k (fly! {k v})))
 
 (defn state
-  "All parameter values. Give it to fly! to return here."
+  "The world and all values in use there. Give it to fly! to return here."
   []
-  (into {} (map (fn [{:keys [key]}] [key (value key)]) params/table)))
+  (let [w (world)]
+    (into {:world w}
+          (map (fn [k] [k (value k)])
+               (concat (map :key params/table) (when (= :earth w) [:zoom]))))))
 
 (defn flight-stats
   "Wavetable rebuilds so far, ticks that had to wait for one, and build times."
