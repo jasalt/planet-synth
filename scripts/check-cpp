@@ -1,0 +1,9 @@
+#!/usr/bin/env bash
+# Read C++ from stdin; print its syntax errors and fail if there are any. Other
+# errors are left to the JIT. env.sh builds target/live.pch and sets the flags.
+out=$(timeout 10 clang++ -std=c++20 -w -fsyntax-only -ferror-limit=0 -fno-caret-diagnostics \
+  -fdiagnostics-show-category=name $PLANET_CHECK_FLAGS -x c++ - 2>&1)
+(($? == 124)) && { echo "the syntax check took too long" >&2; exit 1; }
+bad=$(grep -E 'error: .*\[(Parse Issue|Lexical or Preprocessor Issue)\]$' <<<"$out") || exit 0
+head -20 <<<"$bad" >&2
+exit 1

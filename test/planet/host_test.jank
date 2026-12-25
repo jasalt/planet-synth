@@ -44,6 +44,14 @@
     (source! (inc i))
     (sleep-ms 60)
     (check (str "source " (inc i) " is live") (= (inc i) (cpp/planet.host_test.seen))))
+  (doseq [v ["not c++" "no_such_thing" "1; } broken(" "1; } for(;;) {" "(1" "1; /* " "1; int x =" "1; struct a { int x = };"
+             "1;\n#include \"nope.hpp\"\n" (apply str "1;" (repeat 30 " nope();"))]]
+    (check (str "refuses " v) (= :refused (try (source! v) (catch cpp/jank.runtime.object_ref _ :refused))))
+    (sleep-ms 30)
+    (check "the old source stays" (= 5 (cpp/planet.host_test.seen))))
+  (source! 6)
+  (sleep-ms 60)
+  (check "compiles again after errors" (= 6 (cpp/planet.host_test.seen)))
   (let [st (audio/stats)]
     (println (pr-str st))
     (check "blocks" (> (:blocks st) 80))

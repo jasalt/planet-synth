@@ -47,6 +47,9 @@
           _ (sleep-ms 150)
           after (cpp/planet.live_test.level)]
       (check (str "new scanner in use: " before " -> " after) (< 0.49 (/ after before) 0.51))
+      (check "a broken scanner is refused" (refused? #(planet/live-scan! "this is not c++;")))
+      (sleep-ms 100)
+      (check "and the last one stays" (near? after (cpp/planet.live_test.level)))
       (planet/reset-scan!)
       (sleep-ms 150)
       (check "scanner restored" (near? before (cpp/planet.live_test.level))))

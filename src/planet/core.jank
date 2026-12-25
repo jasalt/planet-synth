@@ -152,7 +152,8 @@
 (defn live-scan!
   "Compile a new scanner and rebuild the wavetable with it. body is C++ with
    work (planet::scanner&), m (planet::map const&), s (planet::strip const&)
-   and out (planet::bank&) in scope. It runs on the worker thread."
+   and out (planet::bank&) in scope. It runs on the worker thread. If it doesn't
+   compile, this throws and the old one stays."
   [body]
   (audio/live-code! "host/live.hpp" "scanner &work, map const &m, strip const &s, bank &out" body
                     "live::flying().code.store(&code)"))
@@ -163,7 +164,8 @@
 (defn live-voice!
   "Compile a new voice and switch to it at the next block. body is C++ with
    v (planet::voice&), b (planet::block const&), out and n in scope; see
-   voice_fn in native/planet/engine.hpp."
+   voice_fn in native/planet/engine.hpp. If it doesn't compile, this throws and
+   the old one stays."
   [body]
   (audio/live-code! "host/live.hpp" "voice &v, block const &b, float *out, int n" body
                     "live::synth().voice_code.store(&code)"))

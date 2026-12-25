@@ -24,6 +24,11 @@ At the REPL:
 (planet/fly! {:lat -13.4 :lon 300 :heading 90 :width 6})
 ```
 
+`planet/live-scan!`, `planet/live-voice!`, `ui/live-ui!` and `ui/live-view!`
+replace running C++ code. `scripts/check-cpp` checks the syntax first, since the
+JIT's parser can hang on typing errors. Code that doesn't compile throws and the
+old code stays.
+
 In the window, drag the terrain or the overview map to fly. Drag knobs up and
 down (Shift: fine, double-click: default).
 

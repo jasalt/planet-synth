@@ -25,6 +25,19 @@ if [[ ! -f $lib || -n $(find "$root/native" "$root/scripts/env.sh" "$root/target
   mv -f "$lib.tmp" "$lib"
 fi
 
+# target/live.pch: the headers live code uses, for scripts/check-cpp.
+pch=$root/target/live.pch
+if [[ ! -f $pch || -n $(find "$root/native" "$root/scripts/env.sh" "$root/target/libgui.a" -newer "$pch" -type f -not -path '*/clap/*' | head -1) ]]; then
+  printf '#include "%s"\n' host/live.hpp host/audio.hpp planet/ui.hpp |
+    clang++ -std=c++20 -w -I "$root/native" "${gui_flags[@]}" -x c++-header - -o "$pch.tmp" || exit 1
+  mv -f "$pch.tmp" "$pch"
+fi
+export PLANET_CHECK_FLAGS="-I $root/native ${gui_flags[*]} -include-pch $pch"
+export PLANET_CHECK_CPP="'$root/scripts/check-cpp'"
+# After more errors than this in one input (20 by default), Clang refuses all
+# later code too.
+export JANK_EXTRA_FLAGS="${JANK_EXTRA_FLAGS:-} -ferror-limit=1000"
+
 # -O2: jank's JIT defaults to -O0, which made an FFT about 9 times slower for
 # the same compile time.
 jank_flags=(-O2 -I "$root/native" -I "$root/test" "${gui_flags[@]}" -L "$root/target" -lplanet)

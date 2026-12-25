@@ -6,7 +6,7 @@
      :null       a C++ thread that renders blocks at real-time pace, for
                  machines without audio
      :auto       :portaudio, falling back to :null"
-  (:include "host/audio.hpp"))
+  (:include "host/audio.hpp" "host/syntax.hpp"))
 
 (defonce ^:private version (atom 0))
 
@@ -45,16 +45,31 @@
   []
   (str "live" (swap! version inc)))
 
-(defn compile-cpp!
-  "Compile C++ in this process."
+(defn- syntax-ok?
+  "Check C++ with scripts/check-cpp, in another process. Clang's incremental
+   parser, used here, can hang or crash on a typing error (llvm-project issues
+   206808 and 206670) and refuses all later code after a missing header; the
+   ordinary one doesn't. Only syntax counts, as names defined at the REPL are
+   unknown there."
   [src]
-  (eval (list 'cpp/raw src))
+  (cpp/planet.syntax_ok (cpp/cast cpp/std.string src)))
+
+(defn compile-cpp!
+  "Compile C++ in this process. Throws ex-info if it doesn't compile; the
+   compiler's messages are printed. Types defined only at the REPL can look like
+   syntax errors: define them in the same code."
+  [src]
+  (when-not (and (syntax-ok? src)
+                 (try (eval (list 'cpp/raw src))
+                      true
+                      (catch cpp/jank.error_ref _ false)))
+    (throw (ex-info "the C++ doesn't compile; see the messages above" {:source src})))
   nil)
 
 (defn install-cpp!
   "Compile definitions in a fresh namespace inside planet, then run the C++
-   expression install there. Installed code is never freed, as other threads
-   may still use it."
+   expression install there. If they don't compile, nothing changes. Installed
+   code is never freed, as other threads may still use it."
   [header definitions install]
   (compile-cpp!
    (str "#include \"" header "\"\n"
