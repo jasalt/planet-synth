@@ -55,11 +55,15 @@
 (defn reset-view! [] (live-view! "draw_ridges(out, m, s, morph, c);"))
 
 (defn palette!
-  "Use other colours; see planet.palette/mars."
-  [p]
-  (let [n (audio/next-version!)]
-    (audio/compile-cpp!
-     (str "#include \"host/live.hpp\"\n"
-          "namespace planet::" n " {\n"
-          "  inline constexpr palette colours = " (palette/cpp p) ";\n"
-          "  static bool set = (live::shown().colours.store(&colours), true);\n}"))))
+  "Use other colours for a world, by default the one in use; see
+   planet.palette/mars and planet.palette/earth."
+  ([p] (palette! (planet/world) p))
+  ([world p]
+   (let [n (audio/next-version!)
+         look (or ({:mars "mars_look" :earth "earth_look"} world)
+                  (throw (ex-info (str "no world " (pr-str world) "; :mars or :earth") {:world world})))]
+     (audio/compile-cpp!
+      (str "#include \"host/live.hpp\"\n"
+           "namespace planet::" n " {\n"
+           "  inline constexpr palette colours = " (palette/cpp p) ";\n"
+           "  static bool set = (live::shown()." look ".store(&colours), true);\n}")))))

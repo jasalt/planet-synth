@@ -24,7 +24,7 @@ namespace planet
     map const &world; // may be empty; must not change while a window is open
     // Replaceable while the window is open.
     std::atomic<view_fn> view_code{ &draw_ridges };
-    std::atomic<palette const *> colours{ &mars_colours };
+    std::atomic<palette const *> mars_look{ &mars_colours }, earth_look{ &earth_colours };
     // Belongs to the window's thread.
     picture terrain, overview{ 240, 128, {}, {}, {} };
     palette const *overview_colours{ nullptr }; // that it was drawn with

@@ -91,7 +91,20 @@
     (let [f (cpp/& (cpp/planet.live.flying))
           before (cpp/.load (cpp/.-lat f))]
       (check "Earth preset" (cpp/.load (cpp/.-earth_mode f)))
-      (ui/screenshot! "target/earth.bmp")
+      ;; The terrain, the overview and the marker have their own colours.
+      (let [shot! (fn [nm] (sleep-ms 150) (ui/screenshot! (str "target/earth" nm ".bmp")))
+            same? (fn [a b] (cpp/planet.test.same_file (str a) (str b)))
+            plain (shot! "")
+            _ (ui/palette! :mars (assoc palette/mars :accent [255 0 255]))
+            other (shot! "-mars")
+            _ (ui/palette! :mars palette/mars)
+            _ (ui/palette! (update palette/earth :land (comp vec reverse)))
+            recoloured (shot! "-recoloured")
+            _ (ui/palette! palette/earth)
+            back (shot! "-back")]
+        (check "Earth ignores the Mars palette" (same? plain other))
+        (check "live palette on Earth" (not (same? plain recoloured)))
+        (check "Earth palette restored" (same? plain back)))
       (drag-to! 400 200 500 250)
       (sleep-ms 100)
       (check "local flight" (not= before (cpp/.load (cpp/.-lat f))))

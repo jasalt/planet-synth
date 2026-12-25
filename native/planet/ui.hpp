@@ -167,7 +167,7 @@ namespace planet
   // go there.
   inline void overview(window &w, model &m, palette const &c, ImVec2 size)
   {
-    if(m.flying.earth_mode) return earth_overview(w, m, size);
+    if(m.flying.earth_mode) return earth_overview(w, m, c, size);
     picture &p = m.overview;
     if(m.overview_colours != &c)
     {
@@ -233,7 +233,7 @@ namespace planet
   inline void draw_ui(window &w, model &m)
   {
     constexpr float gap = 8, row = 2 * knob_radius + 36, controls = 460;
-    palette const &c = m.flying.earth_mode ? earth_colours : *m.colours.load(std::memory_order_acquire);
+    palette const &c = *(m.flying.earth_mode ? m.earth_look : m.mars_look).load(std::memory_order_acquire);
     ImVec2 const all = ImGui::GetIO().DisplaySize;
     ImGui::PushStyleColor(ImGuiCol_Text, c.ink);
     ImGui::PushStyleColor(ImGuiCol_FrameBg, c.dim);

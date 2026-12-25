@@ -55,10 +55,10 @@ namespace planet
     ImGui::Text("%s %d/9", f.tiles.failed ? "Error" : f.tiles.online ? "S3" : "Cache", f.tiles.loaded.load());
   }
 
-  inline void earth_overview(window &w, model &m, ImVec2 size)
+  inline void earth_overview(window &w, model &m, palette const &c, ImVec2 size)
   {
     auto &p = m.overview;
-    if(m.overview_colours != &earth_colours)
+    if(m.overview_colours != &c)
     {
       p.pixels.resize(p.columns * p.lines);
       auto const base = globe();
@@ -66,9 +66,9 @@ namespace planet
         for(int x = 0; x < p.columns; ++x)
         {
           auto h = base.at(northing(max_latitude * (1 - 2*(y+.5)/p.lines)), 360.0*(x+.5)/p.columns - 180);
-          p.pixels[y*p.columns+x] = land_colour(earth_colours, h, 0.9f);
+          p.pixels[y*p.columns+x] = land_colour(c, h, 0.9f);
         }
-      m.overview_colours = &earth_colours;
+      m.overview_colours = &c;
     }
     auto at = ImGui::GetCursorScreenPos();
     w.image(1, p.pixels.data(), p.columns, p.lines, size.x, size.y);
@@ -82,6 +82,6 @@ namespace planet
       d.lon = 360*(to.x-at.x)/size.x - 180;
       m.travel(d);
     }
-    ImGui::GetWindowDrawList()->AddCircle({at.x + (d.lon+180)*size.x/360, at.y + (max_latitude-d.lat)*size.y/(2*max_latitude)}, 5, earth_colours.accent, 12, 2);
+    ImGui::GetWindowDrawList()->AddCircle({at.x + (d.lon+180)*size.x/360, at.y + (max_latitude-d.lat)*size.y/(2*max_latitude)}, 5, c.accent, 12, 2);
   }
 }
