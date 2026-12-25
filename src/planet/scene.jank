@@ -19,7 +19,7 @@
   (:require [planet.audio :as audio]
             [planet.core :as planet]
             [planet.patch :as patch])
-  (:include "host/clock.hpp" "unistd.h"))
+  (:include "host/clock.hpp" "host/ready.hpp" "unistd.h"))
 
 (def ^:private aligns {:off 0 :fundamental 1 :best-match 1})
 
@@ -169,15 +169,25 @@
         (doseq [n @held] (planet/note-off! n))))
     nil))
 
+(defn- ready!
+  "Compile what a scene calls while it plays, so that its first notes and moves
+   aren't late."
+  []
+  (doseq [f [run! sleep-until planet/fly! planet/note-on! planet/note-off! planet/state planet/world
+             patch/problems patch/number @#'planet/send! @#'planet/param-index @#'planet/param-value
+             @#'planet/earth-place @#'planet/visit!]]
+    (cpp/planet.ready f)))
+
 (defn play!
   "Play a scene on the running synth, starting from its patch now. Stops the
    scene playing before. Returns its length in seconds without waiting; see
-   wait! and stop!. Knobs the scene doesn't use stay free."
+   wait! and stop!. The first call takes about a second longer. Knobs the scene doesn't use stay free."
   [scene]
   (when-not (audio/running?)
     (throw (ex-info "start the synth first: (planet/start!)" {})))
   (stop!)
   (let [es (live-events scene (planet/state))
         stop? (atom false)]
+    (ready!)
     (reset! player {:stop? stop? :done (future (run! es stop?))})
     (duration scene)))

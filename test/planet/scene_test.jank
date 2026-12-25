@@ -6,7 +6,33 @@
             [planet.patch :as patch]
             [planet.scene :as scene]
             [planet.wavs :as wavs])
-  (:include "host/live.hpp"))
+  (:include "host/clock.hpp" "host/live.hpp" "thread"))
+
+(cpp/raw "namespace planet::scene_test {
+  // Notes when the width changes, and whether a note sounds.
+  inline std::thread watcher;
+  inline std::atomic<bool> quit{ false }, heard{ false };
+  inline std::vector<double> times;
+  inline void watch() {
+    watcher = std::thread([] {
+      float last = live::synth().get(width);
+      while(!quit) {
+        if(float const w = live::synth().get(width); w != last) { last = w; times.push_back(clock_seconds()); }
+        if(live::synth().active()) heard = true;
+        std::this_thread::sleep_for(std::chrono::milliseconds(1));
+      }
+    });
+  }
+  inline void finish() { quit = true; watcher.join(); }
+  inline int moves() { return int(times.size()); }
+  inline double took() { return times.empty() ? 0 : times.back() - times.front(); }
+  inline double longest_gap() {
+    double g = 0;
+    for(std::size_t i = 1; i < times.size(); ++i) g = std::max(g, times[i] - times[i - 1]);
+    return g;
+  }
+  inline bool sounded() { return heard; }
+}")
 
 (defn- near? [a b] (< (abs (- a b)) 0.001))
 (defn- active [] (cpp/.active (cpp/planet.live.synth)))
@@ -33,16 +59,23 @@
   (audio/reset-stats!)
   (doseq [s [[[:saw]] [[:at {:align :fundamental}]] [[:at {:gain :per-bank}]] [[:at {:half? true}]]]]
     (check (str "only in renders: " s) (refused? #(scene/play! s))))
+  ;; The first scene, timed by C++, as Cljn functions compile when first called.
+  (cpp/planet.scene_test.watch)
   (check "returns its length" (near? 0.8 (scene/play! [[:at {:width 2 :align :best-match}] [:on 45] [:go 0.5 {:width 6}] [:wait 0.2] [:off 45] [:wait 0.1]])))
   (check "plays meanwhile" (scene/playing?))
-  (sleep-ms 200)
-  (planet/set! :tilt 0.5)
-  (check "note on" (= 1 (active)))
-  (check "on the way" (< 2 (planet/value :width) 6))
-  (let [t (cpp/planet.clock_seconds)]
-    (scene/wait!)
-    (check "ends on time" (< 0.45 (- (cpp/planet.clock_seconds) t) 0.7)))
+  (scene/wait!)
+  (cpp/planet.scene_test.finish)
+  (let [moves (cpp/planet.scene_test.moves)
+        gap (cpp/planet.scene_test.longest_gap)
+        took (cpp/planet.scene_test.took)]
+    (println "moves" moves "longest gap" gap "took" took)
+    (check "moves 30 times a second from the start" (and (<= 15 moves 16) (< gap 0.06)))
+    (check "takes as long as it should" (< 0.44 took 0.52))
+    (check "played its note" (cpp/planet.scene_test.sounded)))
   (check "arrives" (and (not (scene/playing?)) (near? 6 (planet/value :width)) (near? 1 (planet/value :align))))
+  (planet/set! :tilt 0.5)
+  (scene/play! [[:at {:width 3}]])
+  (scene/wait!)
   (check "leaves other knobs alone" (near? 0.5 (planet/value :tilt)))
   (planet/set! :release 0.01)
   (scene/play! [[:on 45] [:on 52] [:wait 60]])
