@@ -1,7 +1,8 @@
-// Drags a file out of a window into another X11 program (XDND, version 5).
+// Drags a file out of a window into another program: X11 (XDND, version 5), or
+// AppKit on macOS.
 // Pugl can only receive drags.
 //
-// Uses its own X connection, and polls the pointer instead of grabbing it: the
+// On X11 it uses its own connection, and polls the pointer instead of grabbing it: the
 // window where the button went down has the grab already. All calls belong to
 // the window's thread and return at once.
 #pragma once

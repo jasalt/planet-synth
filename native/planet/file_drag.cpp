@@ -1,4 +1,6 @@
 // See file_drag.hpp. https://www.freedesktop.org/wiki/Specifications/XDND/
+// macOS: file_drag_mac.mm.
+#ifdef __linux__
 #include "planet/file_drag.hpp"
 
 #include <X11/Xatom.h>
@@ -306,3 +308,4 @@ namespace planet
     if(result != state::dragging) live.reset();
   }
 }
+#endif
