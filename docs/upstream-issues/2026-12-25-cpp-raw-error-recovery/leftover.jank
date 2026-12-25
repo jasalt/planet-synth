@@ -1,0 +1,11 @@
+; After one failed cpp/raw, valid code is refused too.
+(ns leftover)
+(defn attempt [src]
+  (try (eval (list 'cpp/raw src)) :compiled
+       (catch cpp/jank.error_ref _ :refused)))
+(defn -main [& _]
+  (attempt "template<class T> struct box { T v{}; void set(T x) { v = x; } }; inline box<int> b;")
+  (println "broken code:                        " (attempt "static bool s0 = (b.set(1), true);\ninline int f() { return nope; }"))
+  (println "unrelated code:                     " (attempt "inline int other() { return 1; }"))
+  (println "another instance, box<long>::set:   " (attempt "inline box<long> c; static bool s1 = (c.set(1), true);"))
+  (println "valid code that uses box<int>::set: " (attempt "static bool s2 = (b.set(2), true);")))

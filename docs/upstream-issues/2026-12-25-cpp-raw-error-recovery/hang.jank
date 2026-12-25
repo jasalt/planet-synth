@@ -1,0 +1,5 @@
+; Clang's incremental parser never returns from this typing error.
+(ns hang)
+(defn -main [& _]
+  (try (eval '(cpp/raw "inline void f() { int x = }"))
+       (catch cpp/jank.error_ref _ (println "refused"))))
