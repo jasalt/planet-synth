@@ -22,13 +22,14 @@ fi
 clang -c -fPIC native/clap/map_data.S -o target/map_data.o
 out=target/planet-synth.clap
 clang++ "${flags[@]}" -fPIC -shared -fvisibility=hidden -mtls-dialect=gnu -Wl,--no-undefined -Wl,--exclude-libs,ALL \
-  native/clap/plugin.cpp native/planet/window.cpp native/planet/earth.cpp native/planet/earth_data.S native/clap/glibc_compat.cpp \
+  native/clap/plugin.cpp native/planet/window.cpp native/planet/file_drag.cpp native/planet/earth.cpp native/planet/earth_data.S native/clap/glibc_compat.cpp \
   target/map_data.o target/libgui.a $(pkg-config --libs gl x11) -ldl -o "$out.tmp"
 patchelf --remove-rpath "$out.tmp"
 mv -f "$out.tmp" "$out"
 clang++ "${flags[@]}" native/clap/test_host.cpp -ldl -o target/clap-host
 clang++ "${flags[@]}" -mtls-dialect=gnu native/clap/gui_host.cpp native/host/drag.cpp native/clap/glibc_compat.cpp \
   $(pkg-config --libs x11) -ldl -o target/clap-gui-host
+clang++ "${flags[@]}" test/planet/drop_target.cpp $(pkg-config --cflags --libs x11 xi xtst) -o target/drop-target
 # The same for running inside Flatpak, where the Nix store is missing.
 patchelf --remove-rpath --set-interpreter /lib64/ld-linux-x86-64.so.2 \
   --output target/clap-gui-host-portable target/clap-gui-host

@@ -82,6 +82,7 @@ namespace planet
   }
   void window::close()
   {
+    dragging.cancel();
     if(view) puglFreeView(view); // sends PUGL_UNREALIZE
     if(world) puglFreeWorld(world);
     view = nullptr;
@@ -89,6 +90,7 @@ namespace planet
   }
   void window::update(double timeout)
   {
+    dragging.poll();
     if(world) puglUpdate(world, timeout);
   }
   std::uintptr_t window::native() const { return view ? puglGetNativeView(view) : 0; }

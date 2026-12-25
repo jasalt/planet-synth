@@ -6,6 +6,7 @@
 
 #include <imgui.h>
 #include "planet/earth_ui.hpp"
+#include "planet/export.hpp"
 #include "planet/links.hpp"
 
 #include <algorithm>
@@ -242,6 +243,63 @@ namespace planet
     d.AddText(ImVec2(at.x + 6, at.y + 4), c.accent, text);
   }
 
+  // A button over the terrain, with its top right corner at `corner`.
+  inline bool terrain_button(char const *text, palette const &c, ImVec2 corner)
+  {
+    ImVec2 const size = ImGui::CalcTextSize(text), at(corner.x - size.x - 12, corner.y);
+    ImGui::SetCursorScreenPos(at);
+    bool const clicked = ImGui::InvisibleButton(text, ImVec2(size.x + 12, size.y + 8));
+    ImDrawList &d = *ImGui::GetWindowDrawList();
+    d.AddRectFilled(at, ImVec2(corner.x, at.y + size.y + 8), c.dim);
+    d.AddText(ImVec2(at.x + 6, at.y + 4), ImGui::IsItemHovered() || ImGui::IsItemActive() ? c.accent : c.ink, text);
+    return clicked;
+  }
+
+  // Save the wavetable, or drag it to another program, such as Bitwig.
+  inline void export_buttons(window &w, model &m, palette const &c, ImVec2 corner)
+  {
+    auto say = [&](std::string const &text) {
+      m.notice = text;
+      m.notice_until = ImGui::GetTime() + 12;
+    };
+    // A tooltip would cover the notice.
+    auto hint = [&] { return ImGui::IsItemHovered() && (m.notice.empty() || ImGui::GetTime() > m.notice_until); };
+    float const line = ImGui::GetTextLineHeight() + 12;
+    if(terrain_button("Export Wavetable", c, corner))
+    {
+      exported const e = export_wavetable(m);
+      say(e.error.empty() ? "Saved " + e.path : "Not saved: " + e.error);
+    }
+    if(hint()) ImGui::SetTooltip("Saves a .wt file for Bitwig or Surge XT in\n%s", export_folder().c_str());
+
+    terrain_button("Drag Wavetable", c, ImVec2(corner.x, corner.y + line));
+    bool const held = ImGui::IsItemActive();
+    if(hint() && !held) ImGui::SetTooltip("Drag from here onto a wavetable synth.\nAlso saves the .wt file.");
+    // Once per press, as Escape ends the drag before the button is released.
+    if(held && !m.dragging_out && ImGui::IsMouseDragging(0, 4))
+    {
+      m.dragging_out = true;
+      exported const e = export_wavetable(m);
+      if(!e.error.empty()) say("Not saved: " + e.error);
+      else if(w.drag_file(e.path)) say("Drop it on a wavetable synth");
+      else say("Can't drag from here. Saved " + e.path);
+    }
+    if(m.dragging_out && !held && w.drag_state() != file_drag::state::dragging)
+    {
+      m.dragging_out = false;
+      if(w.drag_state() == file_drag::state::dropped) say("Dropped the wavetable");
+      if(w.drag_state() == file_drag::state::cancelled) say("Not dropped. The file is in " + export_folder().string());
+      if(w.drag_state() == file_drag::state::failed) say("The drop failed. The file is in " + export_folder().string());
+    }
+    if(m.notice.empty() || ImGui::GetTime() > m.notice_until) return;
+    // Wrapped, as paths can be long.
+    float const most = ImGui::GetIO().DisplaySize.x / 2;
+    ImVec2 const size = ImGui::CalcTextSize(m.notice.c_str(), nullptr, false, most), at(corner.x - size.x - 12, corner.y + 2 * line);
+    ImDrawList &d = *ImGui::GetWindowDrawList();
+    d.AddRectFilled(at, ImVec2(corner.x, at.y + size.y + 8), c.dim);
+    d.AddText(nullptr, 0, ImVec2(at.x + 6, at.y + 4), c.accent, m.notice.c_str(), nullptr, most);
+  }
+
   // A link to the place on a web map, with its top right corner at `corner`.
   inline void map_link(model &m, palette const &c, ImVec2 corner)
   {
@@ -289,8 +347,9 @@ namespace planet
       else view(p, m.world, strip_of(m.synth), m.synth.get(morph), c);
       ImGui::SetCursorScreenPos(ImVec2(gap, top));
       w.image(0, p.pixels.data(), p.columns, p.lines, wide, high);
-      // Before the terrain, so that the link gets the clicks on it.
+      // Before the terrain, so that these get the clicks on them.
       map_link(m, c, ImVec2(gap + wide - 8, top + 8));
+      export_buttons(w, m, c, ImVec2(gap + wide - 8, top + 20 + ImGui::GetTextLineHeight()));
       ImGui::SetCursorScreenPos(ImVec2(gap, top));
       drag_terrain(m, ImVec2(wide, high));
       if(coarse) coarse_notice(m.flying.tiles, c, ImVec2(gap + 8, top + 8));

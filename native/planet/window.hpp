@@ -3,8 +3,11 @@
 // one thread per window.
 #pragma once
 
+#include "planet/file_drag.hpp"
+
 #include <atomic>
 #include <cstdint>
+#include <string>
 #include <vector>
 
 struct ImGuiContext;
@@ -45,6 +48,11 @@ namespace planet
     static constexpr int slots = 2;
     void image(int slot, std::uint32_t const *pixels, int columns, int rows, float width, float height);
 
+    // Inside draw_fn, while the left button is down: drags a file to another
+    // program.
+    bool drag_file(std::string const &path) { return dragging.begin(path, native()); }
+    file_drag::state drag_state() const { return dragging.now(); }
+
     int width{ 0 }, height{ 0 };
     long frames{ 0 };
     // When set, the next frame is copied to `captured` (RGB, bottom row first).
@@ -69,6 +77,7 @@ namespace planet
     };
     texture textures[slots];
     double last{ 0 };
+    file_drag dragging;
     bool closing{ false };
     char const *message{ "" };
   };

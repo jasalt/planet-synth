@@ -1,7 +1,8 @@
 (ns planet.ui-test
   "Opens the real window (needs a display): terrain view, knob, live code and
    reopen."
-  (:require [planet.check :refer [check finish! sleep-ms]]
+  (:require [clojure.string :as str]
+            [planet.check :refer [check finish! sleep-ms]]
             [planet.core :as planet]
             [planet.palette :as palette]
             [planet.params :as params]
@@ -17,7 +18,8 @@
 (cpp/raw "#include <string>
           namespace planet::ui_test
           {
-            inline void use_stub() { setenv(\"PATH\", (std::string(\"target/stub:\") + getenv(\"PATH\")).c_str(), 1); }
+            inline void use_stub() { setenv(\"PATH\", (std::string(\"target/stub:\") + getenv(\"PATH\")).c_str(), 1);
+                                     setenv(\"PLANET_EXPORT_DIR\", \"target/export ui\", 1); }
           }")
 
 (defn- click-link!
@@ -28,7 +30,18 @@
   (sleep-ms 500)
   (try (slurp "target/opened") (catch cpp/jank.runtime.object_ref _ "")))
 
+(defn- drop!
+  "Drag the wavetable to a test window with the real pointer, and return what
+   that window got."
+  [how]
+  (cpp/std.system (str "target/drop-target " (cpp/planet.live.window_id) " 880 104 " how " > target/drop.txt"))
+  (sleep-ms 200)
+  (slurp "target/drop.txt"))
+
+(defn- files [] (cpp/std.system "exit $(ls 'target/export ui' | wc -l)"))
+
 (defn -main [& _]
+  (cpp/std.system "rm -rf 'target/export ui'")
   (cpp/std.system "mkdir -p target/stub && printf '#!/bin/sh\\nprintf %%s \"$1\" > target/opened\\n' > target/stub/xdg-open && chmod +x target/stub/xdg-open")
   (cpp/planet.ui_test.use_stub)
   (planet/start! {:driver :null})
@@ -134,6 +147,30 @@
     (drag! 35 18 18)
     (sleep-ms 100)
     (check "back to Mars" (not (cpp/.load (cpp/.-earth_mode f)))))
+  ;; Export, by button, from the REPL and by dragging it out.
+  (drag! 880 80 80)
+  (sleep-ms 400)
+  (ui/screenshot! "target/ui-export.bmp")
+  (let [path (planet/export!)]
+    (check (str "exported " path) (str/ends-with? path "/target/export ui/Mars -9.50000 289.00000.wt"))
+    (check "equal exports share a file" (= 256 (files)))
+    (check "valid .wt" (zero? (cpp/std.system "python3 test/planet/wt.py 'target/export ui/Mars -9.50000 289.00000.wt'")))
+    (planet/set! :width 9)
+    (check "others get a number" (str/ends-with? (planet/export!) "289.00000 2.wt"))
+    (planet/set! :width 8)
+    (let [got (drop! "take")]
+      (check (str "dropped: " got) (and (str/includes? got "/target/export%20ui/Mars%20-9.50000%20289.00000.wt\r\n")
+                                        (str/includes? got "finished 1"))))
+    (ui/screenshot! "target/ui-dropped.bmp")
+    (check "a target can refuse" (= "refused\n" (drop! "refuse")))
+    (check "Escape cancels" (= "left\n" (drop! "escape")))
+    (check "a target that closes does no harm" (= "closed\n" (drop! "close")))
+    (sleep-ms 200)
+    (check "still drawing" (let [n (ui/frames)] (sleep-ms 200) (> (ui/frames) n)))
+    (check "dragging it out doesn't fly" (= [-9.5 289.0] [(planet/value :lat) (planet/value :lon)])))
+  (planet/fly! {:world :earth :lat 27.988 :lon 86.925 :zoom 8})
+  (check "Earth export" (str/ends-with? (planet/export!) "/Earth 27.98800 86.92500 z8.wt"))
+  (planet/fly! {:world :mars})
   ;; A new UI, with the knob at a known place, while the window is open.
   (ui/live-ui! "ImGui::SetNextWindowPos(ImVec2(0, 0));
                 ImGui::Begin(\"live\", nullptr, ImGuiWindowFlags_NoDecoration);

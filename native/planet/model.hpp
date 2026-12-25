@@ -6,6 +6,7 @@
 #include "planet/view.hpp"
 
 #include <atomic>
+#include <string>
 
 namespace planet
 {
@@ -28,6 +29,9 @@ namespace planet
     // Belongs to the window's thread.
     picture terrain, overview{ 240, 128, {}, {}, {} };
     palette const *overview_colours{ nullptr }; // that it was drawn with
+    std::string notice; // about the last export
+    double notice_until{ 0 }; // in ImGui's time
+    bool dragging_out{ false };
     // Told about edits, on the window's thread. Plugins pass them to the host.
     void (*report)(void *user, edit e){ nullptr };
     void *user{ nullptr };

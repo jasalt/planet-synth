@@ -45,6 +45,12 @@ namespace planet::live
   model &shown() { return the_model; }
   int control_x(int i) { return the_model.control_x[i]; }
   int control_y(int i) { return the_model.control_y[i]; }
+  std::string export_wt()
+  {
+    exported const e = export_wavetable(the_model);
+    if(!e.error.empty()) last_error = e.error;
+    return e.path;
+  }
   bool has_waveform()
   {
     float y[flight::shape_points];

@@ -8,6 +8,8 @@
 #include "planet/model.hpp"
 #include "planet/window.hpp"
 
+#include <string>
+
 namespace planet::live
 {
   engine &synth();
@@ -32,6 +34,9 @@ namespace planet::live
   void attach();
   // The audio callback, for tests that render without a driver.
   void source(float *out, int n);
+
+  // Saves the wavetable as a .wt file. Returns its path, or "" and sets error().
+  std::string export_wt();
 
   // The window has its own thread. Load the map before opening it. ui_code
   // draws it and can be replaced at any time.

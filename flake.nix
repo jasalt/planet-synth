@@ -32,6 +32,8 @@
           pkgs.patchelf
           pkgs.libGL      # window: Pugl and ImGui are built from source
           pkgs.libx11
+          pkgs.libxi
+          pkgs.libxtst    # real mouse input for the drag and drop test
           pkgs.pkg-config
           pkgs.python3    # scripts/fetch-map
         ];

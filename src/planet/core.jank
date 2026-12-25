@@ -132,6 +132,16 @@
                   (throw (ex-info (str "no landmark " k "; one of " (pr-str (mapv :key places/landmarks))) {:landmark k})))]
     (fly! (assoc (select-keys place patch/place-keys) :world :earth))))
 
+(defn export!
+  "Save the wavetable of the current place as a .wt file for Bitwig or Surge XT.
+   Returns its path, in ~/planet-synth/wavetables or $PLANET_EXPORT_DIR."
+  []
+  (load-map!)
+  (let [path (str (cpp/planet.live.export_wt))]
+    (when (= "" path)
+      (throw (ex-info (str "no export: " (cpp/planet.live.error)) {})))
+    path))
+
 (defn flight-stats
   "Wavetable rebuilds so far, ticks that had to wait for one, and build times."
   []

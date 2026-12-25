@@ -72,5 +72,5 @@
     (check "automated values survive the reload" (str/includes? end "end 2 Flight/Longitude 278..322 = 309.8"))
     (doseq [s ["(-3.5°)" "(2.5°)" "(On)" "(250 ms)" "(1.5 s)"]]
       (check (str "typed value " s) (str/includes? typed s)))
-    (sh! "target/clap-gui-host target/planet-synth.clap > target/clap-gui.log 2>&1 || { cat target/clap-gui.log; false; }")
+    (sh! "PLANET_EXPORT_DIR=target/export-clap target/clap-gui-host target/planet-synth.clap > target/clap-gui.log 2>&1 || { cat target/clap-gui.log; false; }")
     (finish! "clap plugin builds, is portable, matches the engine in flight, and its windows and state work")))

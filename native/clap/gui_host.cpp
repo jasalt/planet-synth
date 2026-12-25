@@ -13,7 +13,10 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
+#include <fstream>
+#include <iterator>
 #include <map>
 #include <set>
 #include <string>
@@ -322,6 +325,20 @@ int main(int argc, char **argv)
     run({ &a, &b }, 100);
     check(value(b, 2) == 310 && pixels(b) != here, "host automation updates the window");
     check(b.edits.empty(), "and is not sent back");
+
+    // Dragging the wavetable out, with a real pointer and a window to drop on.
+    a.edits.clear();
+    std::string const drop = "(target/drop-target " + std::to_string(child(a)) + " 880 104 take; echo done) > target/clap-drop.txt &";
+    check(std::system(drop.c_str()) == 0, "drop target started");
+    std::string dropped;
+    for(int k = 0; k < 100 && dropped.find("done") == std::string::npos; ++k)
+    {
+      run({ &a, &b }, 100);
+      std::ifstream f("target/clap-drop.txt");
+      dropped.assign(std::istreambuf_iterator<char>(f), {});
+    }
+    check(dropped.starts_with("file:///") && dropped.find(".wt\r\nfinished 1") != std::string::npos, "the wavetable can be dragged out");
+    check(a.edits.empty(), "without flying");
 
     a.edits.clear();
     planet::test::drag(child(a), 35, 18, 35, 18);

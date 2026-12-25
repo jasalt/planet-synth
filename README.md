@@ -15,7 +15,8 @@ scripts/stress         # 10-minute flight, checked for clicks and xruns
 ```
 
 The `ui` and `clap` tests open windows. Without a display, run them in Xvfb with
-Mesa's softpipe driver, as llvmpipe crashes in the `ui` test:
+Mesa's softpipe driver, as llvmpipe crashes in the `ui` test. On a real display they
+move the mouse pointer.
 
 ```sh
 env -u WAYLAND_DISPLAY GALLIUM_DRIVER=softpipe LIBGL_ALWAYS_SOFTWARE=1 \
@@ -71,6 +72,12 @@ versions if wanted: `(wavs/render! ["soft" scene] {:scanner soft :check? false})
 
 The link over the terrain opens the current place in your browser:
 OpenStreetMap for Earth, NASA's Mars Trek for Mars.
+
+**Export Wavetable** saves the wavetable of the current place as a `.wt` file (64
+waves of 2048 samples) for Bitwig and Surge XT, in `~/planet-synth/wavetables` or
+`$PLANET_EXPORT_DIR`. Nothing is overwritten. To use it in Bitwig, drag from
+**Drag Wavetable** onto a wavetable synth, or import the folder in its wavetable
+browser. At the REPL, `(planet/export!)` saves too.
 
 In the window, drag the terrain or the overview map to fly. Drag knobs up and
 down (Shift: fine, double-click: default).
