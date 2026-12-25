@@ -1,9 +1,11 @@
-// ALSA sequencer MIDI input; see midi.hpp.
+// The MIDI queue, and ALSA sequencer input; see midi.hpp.
 // Adapted from jank-synth 91e4163, native/jank_synth/midi.cpp.
 #include "host/midi.hpp"
 
-#include <alsa/asoundlib.h>
-#include <poll.h>
+#ifdef __linux__
+  #include <alsa/asoundlib.h>
+  #include <poll.h>
+#endif
 
 #include <atomic>
 #include <mutex>
@@ -48,6 +50,15 @@ namespace planet::midi
     };
 
     queue q;
+  }
+
+  void send(int kind, int channel, int a, int b) { q.push(event{ kind, channel, a, b }); }
+  bool take(event &e) { return q.pop(e); }
+  long long dropped() { return q.dropped.load(std::memory_order_relaxed); }
+
+#ifdef __linux__
+  namespace
+  {
     std::mutex mu; // open/close/connect (control side only)
     snd_seq_t *seq = nullptr;
     int port = -1;
@@ -188,11 +199,6 @@ namespace planet::midi
 
   char const *error() { return err.c_str(); }
 
-  void send(int kind, int channel, int a, int b) { q.push(event{ kind, channel, a, b }); }
-
-  bool take(event &e) { return q.pop(e); }
-  long long dropped() { return q.dropped.load(std::memory_order_relaxed); }
-
   // When the process exits: destroying a running std::thread would abort it.
   // Last in the file, so it runs before the state above is destroyed.
   namespace
@@ -202,4 +208,5 @@ namespace planet::midi
       ~closer() { close(); }
     } const at_exit;
   }
+#endif
 }

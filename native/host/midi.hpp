@@ -1,10 +1,11 @@
-// MIDI input through the ALSA sequencer (PipeWire exposes it too).
+// MIDI input through the ALSA sequencer (PipeWire exposes it too), or CoreMIDI
+// on macOS (midi_mac.cpp).
 // Adapted from jank-synth 91e4163, native/jank_synth/midi.hpp.
 //
 // A reader thread and the REPL queue events; one consumer, the audio thread,
 // takes them. Producers share a mutex, the consumer never locks.
 //
-// The client is "planet-synth" with one port, "in". Connect a device with
+// On Linux the client is "planet-synth" with one port, "in". Connect a device with
 // `aconnect <device> planet-synth`, or call connect_all.
 #pragma once
 
