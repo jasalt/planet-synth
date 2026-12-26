@@ -136,6 +136,32 @@ automation, a saved project restores, the window survives closing and reopening
 and has the right size on a scaled display, and **Drag Wavetable** drops onto a
 wavetable synth.
 
+### Browser
+
+The same engine and window, compiled with Emscripten. There is no ClojureNative
+in it, so no live code. Build it on Linux, after `scripts/fetch-map`:
+
+```sh
+nix develop .#web
+scripts/build-web          # target/web
+node web/serve.mjs         # http://localhost:8000
+node web/test.mjs          # headless Chromium; TILES=1 also streams Earth
+```
+
+`native/web/` replaces the window, audio driver and HTTP client, and `web/` has
+the page. Sound is rendered in an AudioWorklet; the flight's worker and the tile
+loader are Web Workers. They share memory, which browsers allow only over HTTPS
+or on localhost, with the headers in `web/_headers`.
+
+Cloudflare Pages reads that file. Upload the built folder, as the Mars map is not
+in git for Pages to build from:
+
+```sh
+npx wrangler pages deploy target/web --project-name planet-synth
+```
+
+GitHub Pages can't set these headers.
+
 ### Environment variables
 
 | Variable | Effect |
