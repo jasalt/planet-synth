@@ -1,0 +1,94 @@
+#!/usr/bin/env bash
+# Build target/planet-synth.clap and its test hosts on Windows x86-64, in an
+# MSYS2 CLANG64 shell. Needs only clang and curl; no ClojureNative or Nix.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+[[ ${MSYSTEM:-} == CLANG64 ]] || { echo "build-clap-win: run in an MSYS2 CLANG64 shell" >&2; exit 1; }
+mkdir -p target/deps
+
+# The versions of flake.lock's nixpkgs.
+fetch() { # name url sha256
+  local dir=target/deps/$1
+  if [[ $(cat "$dir/.sha256" 2>/dev/null) != "$3" ]]; then
+    curl -sSfL "$2" -o "$dir.tgz"
+    echo "$3 *$dir.tgz" | sha256sum -c --quiet
+    rm -rf "$dir" && mkdir -p "$dir"
+    tar xzf "$dir.tgz" -C "$dir" --strip-components=1
+    rm -f "$dir.tgz"
+    echo "$3" >"$dir/.sha256"
+  fi
+}
+fetch clap https://github.com/free-audio/clap/archive/1.2.10.tar.gz 58fdb977c6678859c15d57942378b651399178f49a3a8ecad1813b9f231dc096
+fetch imgui https://github.com/ocornut/imgui/archive/refs/tags/v1.93.0.tar.gz f7bf6bc76e5d79d40d751096663e6c5d18daf08129dd52e7f7b09e4251c8eeee
+fetch pugl https://github.com/lv2/pugl/archive/edd13c1b952b16633861855fcdbdd164e87b3c0a.tar.gz eb6106c8413596bd2bd25e1a2c3766b5c46143f513713301cd2eae49cf1f3893
+fetch stb https://github.com/nothings/stb/archive/31c1ad37456438565541f4919958214b6e762fb4.tar.gz e4e3bba9c572a4a4148373a914d88ea0f0d11de8cc2c66739926e7eca0223319
+mkdir -p target/deps/include/stb
+cp -f target/deps/stb/stb_image.h target/deps/include/stb/
+
+imgui=target/deps/imgui pugl=target/deps/pugl
+common=(-O2 -D_USE_MATH_DEFINES -DNOMINMAX -DWIN32_LEAN_AND_MEAN -D_WIN32_WINNT=0x0A00 -DPUGL_STATIC
+  -I "$imgui" -I "$pugl/include")
+flags=(-std=c++20 -Wall -Wextra "${common[@]}" -I native -I target/deps/clap/include -isystem target/deps/include)
+libs=(-lopengl32 -lgdi32 -ldwmapi -luser32 -lshell32 -lole32 -luuid -lwinhttp -lsynchronization)
+
+stamp=$(cat target/deps/{imgui,pugl}/.sha256 scripts/build-clap-win | cksum)
+if [[ ! -f target/libgui.a || $(cat target/libgui.stamp 2>/dev/null) != "$stamp" ]]; then
+  rm -rf target/gui && mkdir -p target/gui
+  cp -r "$pugl/src" target/gui/pugl
+  # Pugl creates windows and removes their class with the program's module, but
+  # registers the class with the plugin's. A class left behind would point into
+  # an unloaded plugin. It also replaces the context it asked for with a legacy
+  # one, leaking the first, and accepts only GPU renderers.
+  python - <<'PY'
+import re
+def patch(path, *edits):
+    s = open(path, encoding='utf-8', newline='').read().replace('\r\n', '\n')
+    for old, new, count in edits:
+        n = s.count(old)
+        assert n == count, f'build-clap-win: Pugl has changed: {path}: {n} x {old!r}'
+        s = s.replace(old, new)
+    open(path, 'w', encoding='utf-8', newline='\n').write(s)
+patch('target/gui/pugl/win.c',
+    ('#ifdef __cplusplus\n#  define PUGL_INIT_STRUCT',
+     'extern IMAGE_DOS_HEADER __ImageBase;\n#define PLANET_MODULE ((HINSTANCE)&__ImageBase)\n\n#ifdef __cplusplus\n#  define PUGL_INIT_STRUCT', 1),
+    ('UnregisterClass(world->strings[PUGL_CLASS_NAME], NULL)', 'UnregisterClass(world->strings[PUGL_CLASS_NAME], PLANET_MODULE)', 1),
+    ('(HWND)parent,\n                                NULL,\n                                NULL,\n                                NULL)',
+     '(HWND)parent,\n                                NULL,\n                                PLANET_MODULE,\n                                NULL)', 1))
+patch('target/gui/pugl/win_gl.c',
+    ('    WGL_ACCELERATION_ARB,   WGL_FULL_ACCELERATION_ARB,\n', '', 1),
+    ('if (!(surface->hglrc = wglCreateContext(impl->hdc)))', 'if (!surface->hglrc && !(surface->hglrc = wglCreateContext(impl->hdc)))', 1))
+PY
+  for f in common internal win win_gl; do
+    clang -std=c11 "${common[@]}" -c "target/gui/pugl/$f.c" -o "target/gui/pugl_$f.o" &
+  done
+  for f in imgui imgui_draw imgui_tables imgui_widgets backends/imgui_impl_opengl3; do
+    clang++ -std=c++20 "${common[@]}" -c "$imgui/$f.cpp" -o "target/gui/$(basename "$f").o" &
+  done
+  for j in $(jobs -p); do wait "$j"; done
+  rm -f target/libgui.a
+  ar rcs target/libgui.a target/gui/*.o
+  echo "$stamp" >target/libgui.stamp
+fi
+
+if [[ ! -f target/mars-64.i16 || -n $(find maps/mars-vm-128.i16 native/clap/halve_map.cpp native/planet/map.hpp -newer target/mars-64.i16) ]]; then
+  clang++ "${flags[@]}" -static native/clap/halve_map.cpp -o target/halve-map.exe
+  target/halve-map.exe maps/mars-vm-128.i16 target/mars-64.i16.tmp
+  mv -f target/mars-64.i16.tmp target/mars-64.i16
+fi
+
+# Static, so that it needs no MSYS2 DLLs.
+out=target/planet-synth.clap
+clang++ "${flags[@]}" -shared -static native/clap/plugin.cpp native/planet/{window,file_drag_win,win,earth}.cpp \
+  native/planet/earth_data.S native/clap/map_data.S target/libgui.a "${libs[@]}" -Wl,-s -o "$out.tmp"
+dlls=$(objdump -p "$out.tmp" | sed -n 's/.*DLL Name: //p' | sort -fu)
+if grep -viE '^(api-ms-win-[a-z0-9-]*|kernel32|user32|gdi32|opengl32|dwmapi|shell32|ole32|winhttp)\.dll$' <<<"$dlls"; then
+  echo "build-clap-win: needs the DLLs above, which Windows doesn't have" >&2; exit 1
+fi
+exports=$(llvm-readobj --coff-exports "$out.tmp" | sed -n 's/^ *Name: //p' | tr -d '\r')
+[[ $exports == clap_entry ]] || { echo "build-clap-win: exports $exports" >&2; exit 1; }
+mv -f "$out.tmp" "$out"
+
+clang++ "${flags[@]}" -static native/clap/test_host.cpp -o target/clap-host.exe
+clang++ "${flags[@]}" -static native/clap/gui_host.cpp native/host/drag.cpp -lgdi32 -luser32 -o target/clap-gui-host.exe
+clang++ "${flags[@]}" -static test/planet/drop_target_win.cpp -lole32 -luuid -lshell32 -luser32 -o target/drop-target.exe
+echo "$out: $(stat -c %s "$out") bytes"
