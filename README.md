@@ -6,6 +6,9 @@ the timbre follows the terrain.
 
 ![Planet Synth flying over Valles Marineris on Mars](docs/planet-synth.png)
 
+**[Try it in your browser](https://planet-synth.pages.dev/)**, with your computer
+keyboard or a MIDI controller. Best on a desktop; the download is about 8 MB.
+
 Demo video of basic controls:
 
 [Screencast_20261224_183913-00.00.06.397-00.00.19.231.webm](https://github.com/user-attachments/assets/55d90499-e62c-45f8-9b0c-c1f32c21457d)
