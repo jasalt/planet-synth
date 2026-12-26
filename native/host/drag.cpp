@@ -5,6 +5,11 @@
 #ifdef __linux__
   #include <X11/Xlib.h>
   #include <unistd.h>
+#elif defined(_WIN32)
+  #ifndef NOMINMAX
+    #define NOMINMAX
+  #endif
+  #include <windows.h>
 #endif
 
 #include <algorithm>
@@ -41,6 +46,20 @@ namespace planet::test
     send(ButtonRelease, x1, y1, Button1Mask);
     XCloseDisplay(d);
     return true;
+  }
+#elif defined(_WIN32)
+  bool drag(std::uintptr_t target, int x0, int y0, int x1, int y1)
+  {
+    bool ok = true;
+    auto send = [&](UINT type, int x, int y, WPARAM keys) {
+      ok = PostMessageW(reinterpret_cast<HWND>(target), type, keys, MAKELPARAM(x, y)) && ok;
+      Sleep(40);
+    };
+    send(WM_MOUSEMOVE, x0, y0, 0);
+    send(WM_LBUTTONDOWN, x0, y0, MK_LBUTTON);
+    for(int i = 1; i <= 5; ++i) send(WM_MOUSEMOVE, x0 + (x1 - x0) * i / 5, y0 + (y1 - y0) * i / 5, MK_LBUTTON);
+    send(WM_LBUTTONUP, x1, y1, 0);
+    return ok;
   }
 #endif
 

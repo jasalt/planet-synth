@@ -1,7 +1,11 @@
 #include "planet/earth.hpp"
-#include <curl/curl.h>
-#include <dlfcn.h>
-#include <sys/stat.h>
+#ifdef _WIN32
+  #include "planet/win.hpp"
+#else
+  #include <curl/curl.h>
+  #include <dlfcn.h>
+  #include <sys/stat.h>
+#endif
 #include <unistd.h>
 #include <cstdio>
 #include <cstring>
@@ -62,6 +66,27 @@ namespace planet
       return nullptr;
     }
 
+#ifdef _WIN32
+    struct http : win::http
+    {
+      bytes get(std::string const &url, earth_tiles &owner)
+      {
+        return win::http::get(url, limit, [&owner] { return owner.online.load(); });
+      }
+    };
+
+    std::string cache_dir()
+    {
+      std::string path = win::env(L"XDG_CACHE_HOME");
+      if(path.empty()) path = win::env(L"LOCALAPPDATA");
+      if(path.empty()) return {};
+      path += "/planet-synth/";
+      win::make_folder(path);
+      return path;
+    }
+    std::FILE *open_tile(std::string const &file) { return win::open(file, L"rb"); }
+    void save(std::string const &file, bytes const &data) { win::save(file, data); }
+#else
     // Resolve only on opt-in: hosts need not ship curl to open the plugin.
     struct http
     {
@@ -122,6 +147,7 @@ namespace planet
       mkdir(path.c_str(), 0700);
       return path;
     }
+    std::FILE *open_tile(std::string const &file) { return fopen(file.c_str(), "rb"); }
     void save(std::string const &file, bytes const &data)
     {
       std::string temp = file + ".XXXXXX";
@@ -130,6 +156,7 @@ namespace planet
       bool ok = write(fd, data.data(), data.size()) == ssize_t(data.size());
       if(close(fd) || !ok || rename(temp.c_str(), file.c_str())) unlink(temp.c_str());
     }
+#endif
     int col(destination d) { return std::min((1 << d.zoom)-1, int((d.lon + 180.0) / span(d.zoom))); }
     int row(destination d) { return int((180 - northing(d.lat)) / span(d.zoom)); }
   }
@@ -172,7 +199,7 @@ namespace planet
       auto const dir = cache_dir(), file = dir + std::to_string(std::hash<std::string>{}(base)) + "-" + name;
       tile t;
       if(!dir.empty())
-        if(auto *f = fopen(file.c_str(), "rb"))
+        if(auto *f = open_tile(file))
         {
           bytes data(limit);
           auto n = fread(data.data(), 1, limit, f);

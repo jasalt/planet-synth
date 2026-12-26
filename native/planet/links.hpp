@@ -9,9 +9,13 @@
 #include <cstdio>
 #include <string>
 
-#include <spawn.h>
-#include <sys/wait.h>
-#include <unistd.h>
+#ifdef _WIN32
+  #include "planet/win.hpp"
+#else
+  #include <spawn.h>
+  #include <sys/wait.h>
+  #include <unistd.h>
+#endif
 #ifdef __APPLE__
   #include <crt_externs.h>
 #endif
@@ -56,6 +60,9 @@ namespace planet
   // Open url in the user's browser, without waiting for it. The shell puts
   // xdg-open (open on macOS) in the background and exits, so no child is left behind. Library
   // paths set for this app or the plugin's host could break the browser.
+#ifdef _WIN32
+  inline bool open_url(std::string const &url) { return win::open_url(url); }
+#else
   inline bool open_url(std::string const &url)
   {
 #ifdef __APPLE__
@@ -78,4 +85,5 @@ namespace planet
     // A host that ignores SIGCHLD reaps the shell itself; the result is then unknown.
     return waitpid(child, &status, 0) != child || status == 0;
   }
+#endif
 }

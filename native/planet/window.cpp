@@ -1,5 +1,7 @@
 // See window.hpp.
-#define PUGL_STATIC
+#ifndef PUGL_STATIC
+  #define PUGL_STATIC
+#endif
 #include "planet/window.hpp"
 
 #include <backends/imgui_impl_opengl3.h>
@@ -18,13 +20,17 @@ namespace planet
 
   namespace
   {
-    double scale_of([[maybe_unused]] PuglView const *view)
-    {
 #ifdef __APPLE__
-      return puglGetScaleFactor(view);
-#else
-      return 1;
+    double scale_of(PuglView const *view) { return puglGetScaleFactor(view); }
 #endif
+
+    // ImGui's loader checks this only the first time, and later calls functions
+    // it didn't find.
+    bool has_opengl_3_3()
+    {
+      auto const *const text = reinterpret_cast<char const *>(glGetString(GL_VERSION));
+      int major = 0, minor = 0;
+      return text && std::sscanf(text, "%d.%d", &major, &minor) == 2 && (major > 3 || (major == 3 && minor >= 3));
     }
 
     PuglStatus on_event(PuglView *view, PuglEvent const *event)
@@ -50,9 +56,11 @@ namespace planet
     puglSetBackend(view, puglGlBackend());
     puglSetEventFunc(view, &on_event);
     puglSetViewString(view, PUGL_WINDOW_TITLE, title);
+#ifdef __APPLE__
     scale = scale_of(view);
     w = int(w * scale);
     h = int(h * scale);
+#endif
     puglSetSizeHint(view, PUGL_DEFAULT_SIZE, PuglSpan(w), PuglSpan(h));
 #ifndef __APPLE__ // there Pugl would take these pixels for points; see below
     puglSetSizeHint(view, PUGL_MIN_SIZE, 800, 480);
@@ -76,7 +84,7 @@ namespace planet
     height = h;
     if(PuglStatus const s = puglRealize(view); s != PUGL_SUCCESS || !gui)
     {
-      message = s != PUGL_SUCCESS ? puglStrerror(s) : "can't start OpenGL";
+      message = s != PUGL_SUCCESS ? puglStrerror(s) : "needs OpenGL 3.3";
       close();
       return false;
     }
@@ -103,7 +111,11 @@ namespace planet
   }
   void window::resize(int w, int h)
   {
-    if(view) puglSetSize(view, unsigned(w * scale), unsigned(h * scale));
+#ifdef __APPLE__
+    w = int(w * scale);
+    h = int(h * scale);
+#endif
+    if(view) puglSetSize(view, unsigned(w), unsigned(h));
   }
   void window::close()
   {
@@ -115,8 +127,8 @@ namespace planet
   }
   void window::update(double timeout)
   {
-#ifdef __APPLE__
-    // AppKit takes the button release that ends a drag.
+#if defined(__APPLE__) || defined(_WIN32)
+    // The system takes the button release that ends a drag.
     bool const was = dragging.now() == file_drag::state::dragging;
     dragging.poll();
     if(was && dragging.now() != file_drag::state::dragging && gui)
@@ -136,6 +148,7 @@ namespace planet
     auto const &e = *static_cast<PuglEvent const *>(pugl_event);
     if(e.type == PUGL_REALIZE)
     {
+      if(!has_opengl_3_3()) return; // open() then fails
       gui = ImGui::CreateContext();
       ImGui::SetCurrentContext(gui);
       ImGui::GetIO().IniFilename = nullptr;
@@ -171,7 +184,9 @@ namespace planet
       case PUGL_CONFIGURE:
         width = e.configure.width;
         height = e.configure.height;
+#ifdef __APPLE__
         scale = scale_of(view); // another screen may differ
+#endif
         break;
       case PUGL_UPDATE: puglPostRedisplay(view); break;
       case PUGL_EXPOSE: draw(); break;

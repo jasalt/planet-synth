@@ -24,6 +24,9 @@
   #include <linux/futex.h>
   #include <sys/syscall.h>
 #endif
+#ifdef _WIN32
+  #include "planet/win.hpp"
+#endif
 #include <unistd.h>
 
 namespace planet
@@ -154,6 +157,9 @@ namespace planet
       syscall(SYS_futex, reinterpret_cast<int *>(&word), FUTEX_WAKE_PRIVATE, INT_MAX, nullptr, nullptr, 0);
     }
     static_assert(sizeof(std::atomic<int>) == sizeof(int));
+#elif defined(_WIN32)
+    static void futex_wait(std::atomic<int> &word, int value) { win::wait(word, value); }
+    static void futex_wake(std::atomic<int> &word) { win::wake(word); }
 #else
     static void futex_wait(std::atomic<int> &word, int value) { word.wait(value); }
     static void futex_wake(std::atomic<int> &word) { word.notify_all(); }

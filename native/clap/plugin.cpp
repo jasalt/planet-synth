@@ -15,7 +15,9 @@
 
 extern "C" std::int16_t const planet_map_data[]; // map_data.S
 
-#ifdef __APPLE__
+#ifdef _WIN32
+  #include "planet/win.hpp"
+#elif defined(__APPLE__)
 namespace planet // window_mac.mm
 {
   void *start_timer(void (*f)(void *), void *user);
@@ -66,7 +68,8 @@ namespace
     uint32_t width{ 960 }, height{ 600 };
     clap_host_timer_support_t const *timers{};
     clap_id timer{ CLAP_INVALID_ID };
-    void *own_timer{}; // macOS, for hosts without timer support
+    void *own_timer{}; // macOS and Windows, for hosts without timer support
+    bool scaled{ false }; // Windows: the host has set the scale
     clap_host_params_t const *host_params{};
     edit_queue edits;
     clap_host_state_t const *host_state{};
@@ -137,12 +140,20 @@ namespace
     {
       if(timer != CLAP_INVALID_ID) timers->unregister_timer(host, timer);
       timer = CLAP_INVALID_ID;
-#ifdef __APPLE__
+#ifndef __linux__
       if(own_timer) planet::stop_timer(own_timer);
       own_timer = nullptr;
 #endif
       window.close();
       shown.end_all();
+    }
+
+    // Windows only; sizes are in pixels there.
+    void rescale(double to)
+    {
+      width = uint32_t(std::lround(width * to / window.scale));
+      height = uint32_t(std::lround(height * to / window.scale));
+      window.scale = to;
     }
 
     void tick()
@@ -262,16 +273,19 @@ namespace
 #ifdef __APPLE__
   constexpr char const *window_api = CLAP_WINDOW_API_COCOA;
   std::uintptr_t handle_of(clap_window_t const *w) { return reinterpret_cast<std::uintptr_t>(w->cocoa); }
+#elif defined(_WIN32)
+  constexpr char const *window_api = CLAP_WINDOW_API_WIN32;
+  std::uintptr_t handle_of(clap_window_t const *w) { return reinterpret_cast<std::uintptr_t>(w->win32); }
 #else
   constexpr char const *window_api = CLAP_WINDOW_API_X11;
   std::uintptr_t handle_of(clap_window_t const *w) { return w->x11; }
 #endif
 
-  // The window: X11 or Cocoa, embedded in the host's. The host's timer drives it, so all
+  // The window: X11, Cocoa or Win32, embedded in the host's. The host's timer drives it, so all
   // of it runs on the main thread.
-  bool g_supported(clap_plugin_t const *c, char const *api, bool floating)
+  bool g_supported([[maybe_unused]] clap_plugin_t const *c, char const *api, bool floating)
   {
-#ifndef __APPLE__
+#ifdef __linux__
     if(!self(c).timers) return false;
 #endif
     return !floating && !std::strcmp(api, window_api);
@@ -282,9 +296,25 @@ namespace
     *floating = false;
     return true;
   }
-  bool g_create(clap_plugin_t const *c, char const *api, bool floating) { return g_supported(c, api, floating); }
+  bool g_create(clap_plugin_t const *c, char const *api, bool floating)
+  {
+#ifdef _WIN32
+    if(!self(c).scaled) self(c).rescale(planet::win::system_scale());
+#endif
+    return g_supported(c, api, floating);
+  }
   void g_destroy(clap_plugin_t const *c) { self(c).close_window(); }
+#ifdef _WIN32
+  bool g_scale(clap_plugin_t const *c, double scale)
+  {
+    if(!(scale >= 0.5 && scale <= 8)) return false;
+    self(c).rescale(scale);
+    self(c).scaled = true;
+    return true;
+  }
+#else
   bool g_scale(clap_plugin_t const *, double) { return false; }
+#endif
   bool g_size(clap_plugin_t const *c, uint32_t *w, uint32_t *h)
   {
     *w = self(c).width;
@@ -297,10 +327,15 @@ namespace
     *h = { true, true, false, 0, 0 };
     return true;
   }
-  bool g_adjust(clap_plugin_t const *, uint32_t *w, uint32_t *h)
+  bool g_adjust([[maybe_unused]] clap_plugin_t const *c, uint32_t *w, uint32_t *h)
   {
-    *w = std::clamp(*w, 800u, 4096u);
-    *h = std::clamp(*h, 480u, 4096u);
+#ifdef _WIN32
+    double const scale = self(c).window.scale;
+#else
+    double const scale = 1;
+#endif
+    *w = std::clamp(*w, uint32_t(800 * scale), uint32_t(4096 * scale));
+    *h = std::clamp(*h, uint32_t(480 * scale), uint32_t(4096 * scale));
     return true;
   }
   bool g_set_size(clap_plugin_t const *c, uint32_t w, uint32_t h)
@@ -320,13 +355,13 @@ namespace
       std::fprintf(stderr, "planet-synth: no window: %s\n", p.window.error());
       return false;
     }
-#ifdef __APPLE__
+#ifndef __linux__
     if(!p.timers || !p.timers->register_timer(p.host, 16, &p.timer))
     {
       p.timer = CLAP_INVALID_ID;
       p.own_timer = planet::start_timer([](void *x) { static_cast<plugin *>(x)->tick(); }, &p);
     }
-    return true;
+    return p.timer != CLAP_INVALID_ID || p.own_timer;
 #else
     return p.timers->register_timer(p.host, 16, &p.timer);
 #endif

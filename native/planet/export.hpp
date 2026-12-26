@@ -43,12 +43,33 @@ namespace planet
     return out;
   }
 
+  // Paths as UTF-8 text. Windows would otherwise use its old code page.
+  inline std::string text_of(std::filesystem::path const &p)
+  {
+    auto const s = p.u8string();
+    return { s.begin(), s.end() };
+  }
+  inline std::FILE *open_file(std::string const &path, bool create)
+  {
+#ifdef _WIN32
+    return win::open(path, create ? L"wbx" : L"rb");
+#else
+    return std::fopen(path.c_str(), create ? "wbx" : "rb");
+#endif
+  }
+
   // In the home directory, as Flatpak apps have a /tmp of their own.
   inline std::filesystem::path export_folder()
   {
+#ifdef _WIN32
+    if(auto const own = win::env(L"PLANET_EXPORT_DIR"); !own.empty()) return win::wide(own);
+    auto const home = win::env(L"USERPROFILE");
+    return home.empty() ? std::filesystem::path() : std::filesystem::path(win::wide(home)) / "planet-synth" / "wavetables";
+#else
     if(char const *const own = std::getenv("PLANET_EXPORT_DIR"); own && *own) return own;
     char const *const home = std::getenv("HOME");
     return home && *home == '/' ? std::filesystem::path(home) / "planet-synth" / "wavetables" : std::filesystem::path();
+#endif
   }
 
   struct exported
@@ -63,20 +84,21 @@ namespace planet
     if(folder.empty()) return { "", "no home directory" };
     std::error_code bad;
     std::filesystem::create_directories(folder, bad);
-    if(bad) return { "", "can't create " + folder.string() + ": " + bad.message() };
+    if(bad) return { "", "can't create " + text_of(folder) + ": " + bad.message() };
     for(int k = 1; k < 1000; ++k)
     {
-      std::string const path = std::filesystem::absolute(folder / (name + (k > 1 ? " " + std::to_string(k) : "") + ".wt"), bad).string();
-      if(std::FILE *f = std::fopen(path.c_str(), "wbx"))
+      std::string const path = text_of(std::filesystem::absolute(folder / (name + (k > 1 ? " " + std::to_string(k) : "") + ".wt"), bad));
+      if(std::FILE *f = open_file(path, true))
       {
         bool const wrote = std::fwrite(bytes.data(), 1, bytes.size(), f) == bytes.size();
         if(std::fclose(f) == 0 && wrote) return { path, "" };
-        std::remove(path.c_str());
+        std::error_code ignored;
+        std::filesystem::remove(std::filesystem::path(std::u8string(path.begin(), path.end())), ignored);
         return { "", "can't write " + path };
       }
       int const why = errno;
       if(why != EEXIST) return { "", "can't write " + path + ": " + std::strerror(why) };
-      if(std::FILE *f = std::fopen(path.c_str(), "rb"))
+      if(std::FILE *f = open_file(path, false))
       {
         std::string old(bytes.size() + 1, '\0');
         old.resize(std::fread(old.data(), 1, old.size(), f));

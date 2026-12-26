@@ -13,7 +13,7 @@
 // the parameters at the start and end.
 #include <clap/clap.h>
 
-#include <dlfcn.h>
+#include "dl.hpp"
 
 #include <algorithm>
 #include <cstdio>

@@ -1,5 +1,5 @@
 // Window test for the plugin, as a host would use it: embeds two instances in
-// X11 or Cocoa windows, drags in one of them, copies its state to the other, resizes, hides, closes and reopens. Plays both, with automation, all the time.
+// X11, Cocoa or Win32 windows, drags in one of them, copies its state to the other, resizes, hides, closes and reopens. Plays both, with automation, all the time.
 //   clap-gui-host plugin.clap
 #include "host/drag.hpp"
 #include "host/idle.hpp"
@@ -9,11 +9,11 @@
 #ifdef __APPLE__ // compiled as Objective-C++ with ARC
   #import <Cocoa/Cocoa.h>
   #include <OpenGL/gl3.h>
-#else
+#elif !defined(_WIN32)
   #include <X11/Xlib.h>
   #include <X11/Xutil.h>
 #endif
-#include <dlfcn.h>
+#include "dl.hpp"
 #include <unistd.h>
 
 #include <algorithm>
@@ -33,6 +33,9 @@ namespace
 #ifdef __APPLE__
   constexpr char const *window_api = CLAP_WINDOW_API_COCOA;
   using Window = NSView *;
+#elif defined(_WIN32)
+  constexpr char const *window_api = CLAP_WINDOW_API_WIN32;
+  using Window = HWND;
 #else
   constexpr char const *window_api = CLAP_WINDOW_API_X11;
   Display *display;
@@ -192,6 +195,12 @@ namespace
         while(NSEvent *e = [NSApp nextEventMatchingMask:NSEventMaskAny untilDate:nil inMode:NSDefaultRunLoopMode dequeue:YES])
           [NSApp sendEvent:e];
       }
+#elif defined(_WIN32)
+      for(MSG m; PeekMessageW(&m, nullptr, 0, 0, PM_REMOVE);)
+      {
+        TranslateMessage(&m);
+        DispatchMessageW(&m);
+      }
 #else
       while(XPending(display))
       {
@@ -230,6 +239,10 @@ namespace
     i.parent = top.contentView;
     [top orderFront:nil];
     cw.cocoa = (__bridge void *)i.parent;
+#elif defined(_WIN32)
+    i.parent = CreateWindowExW(WS_EX_TOOLWINDOW, L"STATIC", L"", WS_POPUP | WS_VISIBLE | WS_CLIPCHILDREN, x, 0, int(w), int(h),
+                               nullptr, nullptr, nullptr, nullptr);
+    cw.win32 = i.parent;
 #else
     i.parent = XCreateSimpleWindow(display, DefaultRootWindow(display), x, 0, w, h, 0, 0, 0);
     // Not placed by the window manager: XGetImage fails for windows that are
@@ -250,6 +263,8 @@ namespace
 #ifdef __APPLE__
     [i.parent.window close];
     i.parent = nil;
+#elif defined(_WIN32)
+    DestroyWindow(i.parent);
 #else
     XDestroyWindow(display, i.parent);
     XSync(display, False);
@@ -280,6 +295,33 @@ namespace
     [NSOpenGLContext clearCurrentContext];
     for(int y = 0; y < high; y += 2 * scale)
       for(int x = 0; x < wide; x += 2 * scale) out.push_back(all[std::size_t(high - 1 - y) * wide + x] & 0xFFFFFF);
+    return out;
+  }
+#elif defined(_WIN32)
+  std::uintptr_t child(instance const &i) { return reinterpret_cast<std::uintptr_t>(GetWindow(i.parent, GW_CHILD)); }
+  // Of the parent, which the child covers. PrintWindow also reads covered windows.
+  std::vector<unsigned long> pixels(instance const &i)
+  {
+    std::vector<unsigned long> out;
+    HWND const w = reinterpret_cast<HWND>(child(i));
+    RECT r{};
+    if(!w || !IsWindowVisible(w) || !GetClientRect(w, &r) || !r.right || !r.bottom) return out;
+    BITMAPINFO info{};
+    info.bmiHeader = { sizeof info.bmiHeader, r.right, -r.bottom, 1, 32, BI_RGB, 0, 0, 0, 0, 0 };
+    void *bits = nullptr;
+    HDC const dc = CreateCompatibleDC(nullptr);
+    HBITMAP const bitmap = CreateDIBSection(dc, &info, DIB_RGB_COLORS, &bits, nullptr, 0);
+    HGDIOBJ const before = SelectObject(dc, bitmap);
+    if(PrintWindow(i.parent, dc, 2)) // PW_RENDERFULLCONTENT
+    {
+      GdiFlush();
+      auto const *all = static_cast<std::uint32_t const *>(bits);
+      for(int y = 0; y < r.bottom; y += 2)
+        for(int x = 0; x < r.right; x += 2) out.push_back(all[y * r.right + x] & 0xFFFFFF);
+    }
+    SelectObject(dc, before);
+    DeleteObject(bitmap);
+    DeleteDC(dc);
     return out;
   }
 #else
@@ -324,9 +366,13 @@ void planet::idle_frames(int count) { idle(count / 60.0); }
 int main(int argc, char **argv)
 {
   if(argc < 2) return 2;
-  // macOS only: the plugin then needs a timer of its own.
+  // macOS and Windows only: the plugin then needs a timer of its own.
   offer_timers = argc < 3 || std::strcmp(argv[2], "--no-timers");
+#ifdef _WIN32 // has no line buffering
+  std::setvbuf(stdout, nullptr, _IONBF, 0);
+#else
   std::setvbuf(stdout, nullptr, _IOLBF, 0);
+#endif
 #ifdef __APPLE__
   [NSApplication sharedApplication];
   [NSApp setActivationPolicy:NSApplicationActivationPolicyAccessory];
@@ -335,6 +381,9 @@ int main(int argc, char **argv)
   // dlopen doesn't take bundles.
   std::string const binary = std::string(argv[1]) + "/Contents/MacOS/planet-synth";
   void *so = dlopen(binary.c_str(), RTLD_NOW | RTLD_LOCAL);
+#elif defined(_WIN32)
+  bool const display = true;
+  void *so = dlopen(argv[1], RTLD_NOW | RTLD_LOCAL);
 #else
   display = XOpenDisplay(nullptr);
   void *so = dlopen(argv[1], RTLD_NOW | RTLD_LOCAL);
@@ -351,13 +400,20 @@ int main(int argc, char **argv)
     instance a, b;
     // Side by side if they fit: without a compositor, XGetImage can't read a
     // covered window. This also checks a parent that isn't at 0,0.
-#ifdef __APPLE__
+#ifndef __linux__
     int const beside = 100; // covered windows can be read
 #else
     int const beside = DisplayWidth(display, DefaultScreen(display)) >= 1920 ? 960 : 0;
 #endif
     create(a, factory);
     create(b, factory);
+    if(argc > 2 && !std::strcmp(argv[2], "--no-opengl")) // where it is missing
+    {
+      bool const refused = a.gui && !open(a, 0) && !open(a, 0) && !open(b, 0);
+      check(refused, "without OpenGL 3.3 the window fails to open, again and again");
+      std::puts(refused ? "no-opengl ok" : "no-opengl FAILED");
+      return !refused;
+    }
     bool const ok = a.gui && b.gui && a.state && b.state && open(a, 0) && open(b, beside);
     check(ok, "two windows open");
     if(!ok) return 1;
@@ -416,7 +472,13 @@ int main(int argc, char **argv)
 #else
     // Dragging the wavetable out, with a real pointer and a window to drop on.
     a.edits.clear();
+#ifdef _WIN32
+    SetWindowPos(a.parent, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE);
+    std::remove("target/clap-drop.txt");
+    std::string const drop = "start /b cmd /c \"target\\drop-target.exe " + std::to_string(child(a)) + " 880 104 take > target\\clap-drop.txt\"";
+#else
     std::string const drop = "(target/drop-target " + std::to_string(child(a)) + " 880 104 take; echo done) > target/clap-drop.txt &";
+#endif
     check(std::system(drop.c_str()) == 0, "drop target started");
     std::string dropped;
     for(int k = 0; k < 100 && dropped.find("done") == std::string::npos; ++k)
@@ -425,7 +487,13 @@ int main(int argc, char **argv)
       std::ifstream f("target/clap-drop.txt");
       dropped.assign(std::istreambuf_iterator<char>(f), {});
     }
+#ifdef _WIN32
+    SetWindowPos(a.parent, HWND_NOTOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE);
+    if(dropped.find(".wt\r\n") == std::string::npos) std::printf("drop: %s\n", dropped.c_str());
+    check(dropped.find(":\\") == 1 && dropped.find(".wt\r\n") != std::string::npos, "the wavetable can be dragged out");
+#else
     check(dropped.starts_with("file:///") && dropped.find(".wt\r\nfinished 1") != std::string::npos, "the wavetable can be dragged out");
+#endif
     check(a.edits.empty(), "without flying");
 
 #endif
@@ -458,6 +526,8 @@ int main(int argc, char **argv)
     check(a.gui->set_size(a.plugin, 800, 480), "resize");
 #ifdef __APPLE__
     [a.parent.window setContentSize:NSMakeSize(800, 480)];
+#elif defined(_WIN32)
+    SetWindowPos(a.parent, nullptr, 0, 0, 800, 480, SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE);
 #else
     XResizeWindow(display, a.parent, 800, 480);
 #endif
@@ -510,7 +580,7 @@ int main(int argc, char **argv)
     check(a.timers.empty(), "timer removed on destroy");
   }
   entry->deinit();
-#ifndef __APPLE__
+#ifdef __linux__
   XCloseDisplay(display);
 #endif
   std::printf(failed ? "%d checks failed\n" : "gui ok\n", failed);

@@ -8,6 +8,14 @@ _\name:
   .incbin "maps/\name\().png"
 _\name\()_end:
   .endm
+#elif defined(_WIN32)
+  .section .rdata,"dr"
+  .macro tile name
+  .globl \name, \name\()_end
+\name:
+  .incbin "maps/\name\().png"
+\name\()_end:
+  .endm
 #else
   .section .rodata
   .macro tile name
@@ -22,6 +30,6 @@ _\name\()_end:
   tile canyon
   tile everest
   tile fjords
-#ifndef __APPLE__
+#if !defined(__APPLE__) && !defined(_WIN32)
   .section .note.GNU-stack,"",@progbits
 #endif

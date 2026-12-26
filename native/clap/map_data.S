@@ -7,6 +7,12 @@
   .private_extern _planet_map_data
 _planet_map_data:
   .incbin "target/mars-64.i16"
+#elif defined(_WIN32)
+  .section .rdata,"dr"
+  .balign 64
+  .globl planet_map_data
+planet_map_data:
+  .incbin "target/mars-64.i16"
 #else
   .section .rodata
   .balign 64

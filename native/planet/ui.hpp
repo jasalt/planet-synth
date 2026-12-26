@@ -270,7 +270,7 @@ namespace planet
       exported const e = export_wavetable(m);
       say(e.error.empty() ? "Saved " + e.path : "Not saved: " + e.error);
     }
-    if(hint()) ImGui::SetTooltip("Saves a .wt file for Bitwig or Surge XT in\n%s", export_folder().c_str());
+    if(hint()) ImGui::SetTooltip("Saves a .wt file for Bitwig or Surge XT in\n%s", text_of(export_folder()).c_str());
 
     terrain_button("Drag Wavetable", c, ImVec2(corner.x, corner.y + line));
     bool const held = ImGui::IsItemActive();
@@ -288,8 +288,8 @@ namespace planet
     {
       m.dragging_out = false;
       if(w.drag_state() == file_drag::state::dropped) say("Dropped the wavetable");
-      if(w.drag_state() == file_drag::state::cancelled) say("Not dropped. The file is in " + export_folder().string());
-      if(w.drag_state() == file_drag::state::failed) say("The drop failed. The file is in " + export_folder().string());
+      if(w.drag_state() == file_drag::state::cancelled) say("Not dropped. The file is in " + text_of(export_folder()));
+      if(w.drag_state() == file_drag::state::failed) say("The drop failed. The file is in " + text_of(export_folder()));
     }
     if(m.notice.empty() || ImGui::GetTime() > m.notice_until) return;
     // Wrapped, as paths can be long.
