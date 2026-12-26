@@ -1,6 +1,6 @@
 (ns planet.clap-test
   "Build the plugin, play it in the test host and compare it with the engine,
-   then open its window in a host window (needs a display)."
+   then open its window in a host window (needs a display). Then test the VST3."
   (:require [clojure.string :as str]
             [planet.check :refer [check finish!]]
             [planet.core :as planet])
@@ -77,4 +77,7 @@
     (sh! "PLANET_EXPORT_DIR=target/export-clap target/clap-gui-host target/planet-synth.clap > target/clap-gui.log 2>&1 || { cat target/clap-gui.log; false; }")
     (when (zero? (cpp/std.system "test $(uname) = Darwin"))
       (sh! "PLANET_EXPORT_DIR=target/export-clap target/clap-gui-host target/planet-synth.clap --no-timers > target/clap-gui.log 2>&1 || { cat target/clap-gui.log; false; }"))
+    (sh! "scripts/validate-vst3 > target/build-vst3.log 2>&1 || { cat target/build-vst3.log; false; }")
+    (when-not (zero? (cpp/std.system "test $(uname) = Darwin"))
+      (sh! "LD_LIBRARY_PATH=$LD_LIBRARY_PATH:$(dirname $(clang++ -print-file-name=libstdc++.so.6)) target/vst3-gui-host target/planet-synth.vst3 > target/vst3-gui.log 2>&1 || { cat target/vst3-gui.log; false; }"))
     (finish! "clap plugin builds, is portable, matches the engine in flight, and its windows and state work")))

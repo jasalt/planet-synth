@@ -1,0 +1,36 @@
+# Sourced by build-clap and build-clap-win, with vst3_cc, clap_include,
+# CLAP_WRAPPER_SRC and VST3_SDK_SRC set. Compiles clap-wrapper and the parts of
+# the VST3 SDK it needs to target/vst3/*.o when outdated, as their CMake files
+# do. The plugin is linked with these, so the VST3 needs no installed CLAP.
+vst3_stamp="$CLAP_WRAPPER_SRC $VST3_SDK_SRC ${vst3_cc[*]} $(cksum <scripts/build-vst3)"
+vst3_include=(-I "$VST3_SDK_SRC" -I "$VST3_SDK_SRC/public.sdk" -I "$VST3_SDK_SRC/pluginterfaces")
+# For the plugin's own sources. clap_entry isn't exported from the VST3.
+vst3_flags=(-DPLANET_VST3 -DCLAP_EXPORT=)
+if [[ $(cat target/vst3/stamp 2>/dev/null) != "$vst3_stamp" ]]; then
+  echo "building target/vst3" >&2
+  (
+    set -e
+    rm -rf target/vst3 && mkdir -p target/vst3
+    w=$CLAP_WRAPPER_SRC/src s=$VST3_SDK_SRC v=$VST3_SDK_SRC/public.sdk/source
+    case $(uname) in
+      Darwin) os=(-DMAC=1 -DMACOS_USE_STD_FILESYSTEM) main=macmain extra=("$w/detail/os/macos.mm" "$w/detail/clap/mac_helpers.mm") ;;
+      Linux) os=(-DLIN=1) main=linuxmain extra=("$w/detail/os/linux.cpp") ;;
+      *) os=(-DWIN=1) main=dllmain extra=("$w/detail/os/windows.cpp") ;;
+    esac
+    flags=(-std=gnu++17 -O2 -w -fvisibility=hidden -fvisibility-inlines-hidden -DRELEASE=1 -DNDEBUG "${os[@]}"
+      -DCLAP_EXPORT= -DSTATICALLY_LINKED_CLAP_ENTRY=1 -DCLAP_WRAPPER_BUILD_FOR_VST3=1 -DCLAP_SUPPORTS_ALL_NOTE_EXPRESSIONS=0
+      '-DCLAP_WRAPPER_VERSION="0.18.0"' "${vst3_include[@]}" -I "$w" -I "$CLAP_WRAPPER_SRC/include"
+      -I "$CLAP_WRAPPER_SRC/libs/fmt" -I "$CLAP_WRAPPER_SRC/libs/psl" "${clap_include[@]}")
+    for f in "$w"/{clap_proxy,wrapasvst3,wrapasvst3_entry,wrapasvst3_export_entry}.cpp "$w"/detail/{shared,clap,vst3}/*.cpp \
+      "${extra[@]}" "$s"/base/source/*.cpp "$s"/base/thread/source/*.cpp "$s"/pluginterfaces/base/*.cpp "$v"/common/*.cpp \
+      "$v"/main/{$main,pluginfactory,moduleinit}.cpp "$v"/vst/utility/stringconvert.cpp \
+      "$v"/vst/vst{initiids,noteexpressiontypes,singlecomponenteffect,audioeffect,component,componentbase,bus,parameters}.cpp; do
+      o=${f##*/}
+      [[ ! -e target/vst3/$o.o ]] || { echo "build-vst3: two files named $o" >&2; exit 1; }
+      : >"target/vst3/$o.o"
+      "${vst3_cc[@]}" "${flags[@]}" -c "$f" -o "target/vst3/$o.o" &
+    done
+    for j in $(jobs -p); do wait "$j"; done
+  ) || { echo "build-vst3 failed" >&2; exit 1; }
+  echo "$vst3_stamp" >target/vst3/stamp
+fi

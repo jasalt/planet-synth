@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# Build target/planet-synth.clap and the test host target/clap-host.
+# Build target/planet-synth.clap, target/planet-synth.vst3 (the same plugin with
+# clap-wrapper linked in) and the test hosts.
 # Run inside `nix develop`.
 set -euo pipefail
 cd "$(dirname "$0")/.."
@@ -8,6 +9,7 @@ root=$PWD
 mkdir -p target
 source scripts/build-gui
 flags=(-std=c++20 -O2 -Wall -Wextra -I native "${gui_flags[@]}" $(pkg-config --cflags clap))
+clap_include=($(pkg-config --cflags clap))
 [[ $(uname) == Darwin ]] || flags+=($(pkg-config --cflags gl x11))
 
 # To load in hosts with an older glibc (Flatpak Bitwig): the classic TLS
@@ -22,52 +24,89 @@ if [[ ! -f target/mars-64.i16 || -n $(find maps/mars-vm-128.i16 native/clap/halv
 fi
 clang -c -fPIC native/clap/map_data.S -o target/map_data.o
 if [[ $(uname) == Darwin ]]; then
-  # A bundle, as macOS hosts expect. It may use only system libraries, so that
-  # it loads without the Nix store.
-  out=target/planet-synth.clap
-  new=target/planet-synth.clap.tmp
-  rm -rf "$new" && mkdir -p "$new/Contents/MacOS"
-  clang++ "${flags[@]}" -fPIC -bundle -fvisibility=hidden -fobjc-arc -Wl,-exported_symbol,_clap_entry \
-    native/clap/plugin.cpp native/planet/window.cpp native/planet/earth.cpp native/planet/earth_data.S \
-    native/planet/file_drag_mac.mm native/planet/window_mac.mm target/map_data.o target/libgui.a "${gui_libs[@]}" -o "$new/Contents/MacOS/planet-synth"
-  bin=$new/Contents/MacOS/planet-synth
-  for l in $(otool -L "$bin" | tail -n +2 | awk '{print $1}' | grep '^/nix/store/.*/lib\(c++\|c++abi\)\.1\.dylib$' || true); do
-    install_name_tool -change "$l" "/usr/lib/${l##*/}" "$bin"
-  done
-  cat >"$new/Contents/Info.plist" <<'PLIST'
+  vst3_cc=(clang++ -fPIC)
+  source scripts/build-vst3
+  # Bundles, as macOS hosts expect. They may use only system libraries, so that
+  # they load without the Nix store.
+  bundle() { # clap|vst3 "exported symbols" [flags and objects...]
+    local out=target/planet-synth.$1 kind=$1 exports=$2 l s
+    local new=$out.tmp
+    local bin=$new/Contents/MacOS/planet-synth
+    shift 2
+    rm -rf "$new" && mkdir -p "$new/Contents/MacOS"
+    clang++ "${flags[@]}" -fPIC -bundle -fvisibility=hidden -fobjc-arc $(printf -- '-Wl,-exported_symbol,%s ' $exports) "$@" \
+      native/clap/plugin.cpp native/planet/window.cpp native/planet/earth.cpp native/planet/earth_data.S \
+      native/planet/file_drag_mac.mm native/planet/window_mac.mm target/map_data.o target/libgui.a "${gui_libs[@]}" -o "$bin"
+    for l in $(otool -L "$bin" | tail -n +2 | awk '{print $1}' | grep '^/nix/store/.*/lib\(c++\|c++abi\)\.1\.dylib$' || true); do
+      install_name_tool -change "$l" "/usr/lib/${l##*/}" "$bin"
+    done
+    cat >"$new/Contents/Info.plist" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0"><dict>
   <key>CFBundleDevelopmentRegion</key><string>en</string>
   <key>CFBundleExecutable</key><string>planet-synth</string>
-  <key>CFBundleIdentifier</key><string>org.planet-synth.clap</string>
+  <key>CFBundleIdentifier</key><string>org.planet-synth.$kind</string>
   <key>CFBundleInfoDictionaryVersion</key><string>6.0</string>
   <key>CFBundleName</key><string>Planet Synth</string>
   <key>CFBundlePackageType</key><string>BNDL</string>
   <key>CFBundleVersion</key><string>1</string>
 </dict></plist>
 PLIST
-  # Changing the library paths broke the linker's signature.
-  /usr/bin/codesign --force --sign - "$new"
-  if otool -L "$bin" | tail -n +2 | grep -vE '^[[:space:]]+(/usr/lib|/System/Library)/' || otool -l "$bin" | grep LC_RPATH; then
-    echo "build-clap: not portable" >&2; exit 1
-  fi
-  if nm -gU "$bin" | grep -v ' _clap_entry$'; then
-    echo "build-clap: exports more than clap_entry" >&2; exit 1
-  fi
-  rm -rf "$out" && mv -f "$new" "$out"
+    # Changing the library paths broke the linker's signature.
+    /usr/bin/codesign --force --sign - "$new"
+    if otool -L "$bin" | tail -n +2 | grep -vE '^[[:space:]]+(/usr/lib|/System/Library)/' || otool -l "$bin" | grep LC_RPATH; then
+      echo "build-clap: not portable" >&2; exit 1
+    fi
+    s=$(nm -gU "$bin" | awk '{print $NF}' | LC_ALL=C sort | xargs)
+    [[ $s == "$exports" ]] || { echo "build-clap: $out exports $s" >&2; exit 1; }
+    rm -rf "$out" && mv -f "$new" "$out"
+    echo "$out: $(stat -c %s "$out/Contents/MacOS/planet-synth") bytes"
+  }
+  bundle clap _clap_entry
+  # A host may load both formats, so the VST3 needs its own names for
+  # Objective-C classes (see build-gui).
+  names=(-DPlanetFileDragSource=PlanetVst3FileDragSource)
+  for c in PuglWindow PuglWindowDelegate PuglWrapperView PuglOpenGLView; do names+=("-D$c=PlanetVst3$c"); done
+  for f in mac mac_gl; do
+    clang -O2 -fPIC -DPUGL_STATIC -Wno-deprecated-declarations "${gui_flags[@]}" "${names[@]}" \
+      -c "target/gui/pugl/$f.m" -o "target/gui/vst3_$f.o"
+  done
+  bundle vst3 "_GetPluginFactory _bundleEntry _bundleExit" "${vst3_flags[@]}" "${names[@]}" \
+    target/vst3/*.o target/gui/vst3_mac.o target/gui/vst3_mac_gl.o -framework Foundation -framework CoreFoundation
   clang++ "${flags[@]}" native/clap/test_host.cpp -o target/clap-host
   clang++ "${flags[@]}" -fobjc-arc -x objective-c++ native/clap/gui_host.cpp native/host/mac.mm native/host/drag.cpp \
     -framework Cocoa -framework OpenGL -o target/clap-gui-host
-  echo "$out: $(stat -c %s "$out/Contents/MacOS/planet-synth") bytes"
   exit 0
 fi
-out=target/planet-synth.clap
-clang++ "${flags[@]}" -fPIC -shared -fvisibility=hidden -mtls-dialect=gnu -Wl,--no-undefined -Wl,--exclude-libs,ALL \
-  native/clap/plugin.cpp native/planet/window.cpp native/planet/file_drag.cpp native/planet/earth.cpp native/planet/earth_data.S native/clap/glibc_compat.cpp \
-  target/map_data.o target/libgui.a $(pkg-config --libs gl x11) -ldl -o "$out.tmp"
-patchelf --remove-rpath "$out.tmp"
-mv -f "$out.tmp" "$out"
+vst3_cc=(clang++ -fPIC -mtls-dialect=gnu)
+source scripts/build-vst3
+library() { # file "exported symbols" [flags and objects...]
+  local out=$1 exports=$2 newest newest_cxx s
+  shift 2
+  clang++ "${flags[@]}" -fPIC -shared -fvisibility=hidden -mtls-dialect=gnu -Wl,--no-undefined -Wl,--exclude-libs,ALL "$@" \
+    native/clap/plugin.cpp native/planet/window.cpp native/planet/file_drag.cpp native/planet/earth.cpp native/planet/earth_data.S native/clap/glibc_compat.cpp \
+    target/map_data.o target/libgui.a $(pkg-config --libs gl x11) -ldl -o "$out.tmp"
+  patchelf --remove-rpath "$out.tmp"
+  newest=$(objdump -T "$out.tmp" | grep -oE 'GLIBC_2\.[0-9]+' | sort -uV | tail -1)
+  [[ $(printf '%s\n' "$newest" GLIBC_2.32 | sort -V | tail -1) == GLIBC_2.32 ]] ||
+    { echo "build-clap: $out needs $newest, newer than 2.32" >&2; exit 1; }
+  if readelf -Vd "$out.tmp" | grep -E 'GNU2_TLS|RUNPATH|RPATH'; then
+    echo "build-clap: $out isn't portable" >&2; exit 1
+  fi
+  newest_cxx=$(objdump -T "$out.tmp" | grep -oE 'GLIBCXX_3[.0-9]+' | sort -uV | tail -1)
+  [[ $(printf '%s\n' "$newest_cxx" GLIBCXX_3.4.28 | sort -V | tail -1) == GLIBCXX_3.4.28 ]] ||
+    { echo "build-clap: $out needs $newest_cxx, newer than 3.4.28" >&2; exit 1; }
+  # Other than parts of the C++ library.
+  s=$(nm -D --defined-only "$out.tmp" | awk '{print $NF}' | sed 's/@.*//' | grep -vE '^_Z(N|NK|T[ISV]N?)?S|^_ZN9__gnu_cxx|^_ZNK9__gnu_cxx|^_ZZ?NK?S' | LC_ALL=C sort | xargs)
+  [[ $s == "$exports" ]] || { echo "build-clap: $out exports $s" >&2; exit 1; }
+  mv -f "$out.tmp" "$out"
+  echo "$out: $(stat -c %s "$out") bytes, $newest, $newest_cxx"
+}
+library target/planet-synth.clap clap_entry
+mkdir -p target/planet-synth.vst3/Contents/x86_64-linux
+library target/planet-synth.vst3/Contents/x86_64-linux/planet-synth.so "GetPluginFactory ModuleEntry ModuleExit" \
+  "${vst3_flags[@]}" native/clap/libstdcxx_compat.cpp target/vst3/*.o
 clang++ "${flags[@]}" native/clap/test_host.cpp -ldl -o target/clap-host
 clang++ "${flags[@]}" -mtls-dialect=gnu native/clap/gui_host.cpp native/host/drag.cpp native/clap/glibc_compat.cpp \
   $(pkg-config --libs x11) -ldl -o target/clap-gui-host
@@ -75,14 +114,3 @@ clang++ "${flags[@]}" test/planet/drop_target.cpp $(pkg-config --cflags --libs x
 # The same for running inside Flatpak, where the Nix store is missing.
 patchelf --remove-rpath --set-interpreter /lib64/ld-linux-x86-64.so.2 \
   --output target/clap-gui-host-portable target/clap-gui-host
-
-newest=$(objdump -T "$out" | grep -oE 'GLIBC_2\.[0-9]+' | sort -uV | tail -1)
-[[ $(printf '%s\n' "$newest" GLIBC_2.32 | sort -V | tail -1) == GLIBC_2.32 ]] ||
-  { echo "build-clap: needs $newest, newer than 2.32" >&2; exit 1; }
-if readelf -Vd "$out" | grep -E 'GNU2_TLS|RUNPATH|RPATH'; then
-  echo "build-clap: not portable" >&2; exit 1
-fi
-echo "$out: $(stat -c %s "$out") bytes, $newest, $(objdump -T "$out" | grep -oE 'GLIBCXX_3[.0-9]+' | sort -uV | tail -1)"
-if objdump -T "$out" | grep -vF '*UND*' | grep -E 'ImGui|pugl'; then
-  echo "build-clap: exports GUI library symbols" >&2; exit 1
-fi

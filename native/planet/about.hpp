@@ -41,6 +41,10 @@ namespace planet
 #ifndef _WIN32 // which has its own HTTP client
                                            { "libcurl", "curl license" },
 #endif
+#ifdef PLANET_VST3
+                                           { "clap-wrapper", "MIT" },
+                                           { "VST3 SDK", "MIT" },
+#endif
                                          };
       for(auto const &[name, license] : parts)
       {

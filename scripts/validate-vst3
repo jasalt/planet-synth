@@ -1,0 +1,43 @@
+#!/usr/bin/env bash
+# Run Steinberg's validator on target/planet-synth.vst3, and build it first if
+# needed, with the window test target/vst3-gui-host (not on macOS). Run after build-clap inside `nix develop`, or after build-clap-win.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+s=${VST3_SDK_SRC:-target/deps/vst3}/public.sdk
+more=()
+flags=(-std=gnu++17 -O1 -w -DRELEASE=1 -I "$s/..")
+case $(uname) in
+  Darwin) os=mac.mm more=("$s/source/common/threadchecker_mac.mm") libs=(-framework Cocoa) flags+=(-fobjc-arc) ;;
+  Linux) os=linux.cpp libs=(-ldl -lpthread) ;;
+  *) os=win32.cpp libs=(-municode -static -lole32 -luuid -lshell32) flags+=(-include exception -DUNICODE -D_UNICODE) ;;
+esac
+tool=target/tools/vst3-validator
+stamp="$s $(cksum <scripts/validate-vst3)"
+if [[ $(cat $tool/stamp 2>/dev/null) != "$stamp" ]]; then
+  rm -rf $tool && mkdir -p $tool
+  v=$s/source/vst
+  for f in "$s"/samples/vst-hosting/validator/source/*.cpp "$s"/../{base/source,base/thread/source,pluginterfaces/base}/*.cpp \
+    "$s"/source/common/{commoniids,commonstringconvert,memorystream,readfile,threadchecker_linux,threadchecker_win32}.cpp "$s"/source/main/moduleinit.cpp \
+    "$v"/hosting/{connectionproxy,eventlist,hostclasses,module,parameterchanges,pluginterfacesupport,plugprovider,processdata}.cpp \
+    "$v"/hosting/module_$os "$v"/hosting/test/*.cpp "$v"/moduleinfo/moduleinfoparser.cpp "$v"/utility/{stringconvert,testing}.cpp \
+    "$v"/{vstinitiids,vstpresetfile}.cpp $(find "$v/testsuite" -name '*.cpp') "${more[@]}"; do
+    clang++ "${flags[@]}" -c "$f" -o "$tool/${f##*/}.o" &
+  done
+  for j in $(jobs -p); do wait "$j"; done
+  clang++ $tool/*.o "${libs[@]}" -o $tool/validator
+  echo "$stamp" >$tool/stamp
+fi
+if [[ $(uname) != Darwin ]]; then
+  objects=()
+  for o in $tool/*.o; do case $o in */main.cpp.o | */validator.cpp.o | */usediids.cpp.o) ;; *) objects+=("$o") ;; esac; done
+  [[ $(uname) == Linux ]] && more=($(pkg-config --cflags --libs x11)) || more=(-lgdi32 -luser32)
+  clang++ "${flags[@]}" -std=c++20 test/planet/vst3_gui_host.cpp "${objects[@]}" "${more[@]}" "${libs[@]/-municode/}" -o target/vst3-gui-host
+fi
+if [[ $(uname) == Linux ]]; then
+  # The plugin has no RUNPATH.
+  source scripts/env.sh
+  export LD_LIBRARY_PATH=$LD_LIBRARY_PATH:$(dirname "$(clang++ -print-file-name=libstdc++.so.6)")
+fi
+log=target/validate-vst3.log
+$tool/validator target/planet-synth.vst3 >$log 2>&1 || { cat $log; echo "validate-vst3 failed" >&2; exit 1; }
+grep '^Result' $log

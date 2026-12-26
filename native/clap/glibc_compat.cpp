@@ -75,3 +75,31 @@ PLANET_HIDDEN void *dlopen(char const *file, int mode) { return planet_old_dlope
 PLANET_HIDDEN void *dlsym(void *lib, char const *name) { return planet_old_dlsym(lib, name); }
 PLANET_HIDDEN int dlclose(void *lib) { return planet_old_dlclose(lib); }
 PLANET_HIDDEN char *dlerror() { return planet_old_dlerror(); }
+
+// The same for clap-wrapper and the VST3 SDK (2.34, moved from libpthread and
+// libdl). Without their headers, which declare dlopen and others differently.
+extern "C"
+{
+  int planet_old_attr_init(void *);
+  int planet_old_attr_settype(void *, int);
+  int planet_old_attr_destroy(void *);
+  int planet_old_trylock(void *);
+  int planet_old_clockwait(void *, void *, int, void const *);
+  int planet_old_dladdr(void const *, void *);
+}
+__asm__(".symver planet_old_attr_init, pthread_mutexattr_init@GLIBC_2.2.5");
+__asm__(".symver planet_old_attr_settype, pthread_mutexattr_settype@GLIBC_2.2.5");
+__asm__(".symver planet_old_attr_destroy, pthread_mutexattr_destroy@GLIBC_2.2.5");
+__asm__(".symver planet_old_trylock, pthread_mutex_trylock@GLIBC_2.2.5");
+__asm__(".symver planet_old_clockwait, pthread_cond_clockwait@GLIBC_2.30");
+__asm__(".symver planet_old_dladdr, dladdr@GLIBC_2.2.5");
+
+#define PLANET_OLD(name, old, params, args) \
+  extern "C" __attribute__((visibility("hidden"))) int planet_##old params __asm__(name); \
+  int planet_##old params { return planet_old_##old args; }
+PLANET_OLD("pthread_mutexattr_init", attr_init, (void *a), (a))
+PLANET_OLD("pthread_mutexattr_settype", attr_settype, (void *a, int t), (a, t))
+PLANET_OLD("pthread_mutexattr_destroy", attr_destroy, (void *a), (a))
+PLANET_OLD("pthread_mutex_trylock", trylock, (void *m), (m))
+PLANET_OLD("pthread_cond_clockwait", clockwait, (void *c, void *m, int k, void const *t), (c, m, k, t))
+PLANET_OLD("dladdr", dladdr, (void const *p, void *i), (p, i))

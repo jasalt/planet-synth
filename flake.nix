@@ -30,6 +30,15 @@
                 NIX_CFLAGS_COMPILE = "-D_LIBCPP_REMOVE_TRANSITIVE_INCLUDES";
               })
             else jank.packages.${system}.default;
+          # For the VST3. The same versions as in scripts/build-clap-win.
+          github = owner: repo: rev: hash: pkgs.fetchFromGitHub { inherit owner repo rev hash; };
+          vst3 = repo: github "steinbergmedia" "vst3_${repo}";
+          vst3Sdk = pkgs.runCommand "vst3sdk-3.8.0" { } ''
+            mkdir $out
+            cp -r ${vst3 "base" "3d2e82f8e6bff59c1d8b7a27491a29c2286b5206" "sha256-Pc1+03byLJ/ritBJ1VWtLoIbV8oPNDhEizDFYrXzUAY="} $out/base
+            cp -r ${vst3 "pluginterfaces" "31d6eeba6daaa3e2a8bfbe3e7a90ca0b7fbfbc1c" "sha256-ZizVpDYQzGANtm7/OyFMxGyHXD5MTV58Iu2BcNlLCq0="} $out/pluginterfaces
+            cp -r ${vst3 "public_sdk" "a3911a4615dabbfdfd9d181ee26b05c70c289a95" "sha256-NOaBH3Ej50M2hYwxbok1WrmrVdr0tnttDBuKfglTz6k="} $out/public.sdk
+          '';
         in
         pkgs.mkShell ({
           packages = [
@@ -57,6 +66,8 @@
           PLANET_NIX_ENV = "1";
           IMGUI_SRC = "${pkgs.imgui.src}";
           PUGL_SRC = "${pkgs.pugl.src}";
+          CLAP_WRAPPER_SRC = "${github "free-audio" "clap-wrapper" "c3a2531a5e66572b4246fc64271e2103d0de37bb" "sha256-wwAuVtW9bEU4/XGXKFaXIweAqFso0GXg2g4LeVu/11E="}";
+          VST3_SDK_SRC = "${vst3Sdk}";
           JANK = "${jankPkg}/bin/jank";
 
           # mkShell sets these to gcc; scripts/env.sh defaults to clang++ and

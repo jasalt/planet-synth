@@ -1,10 +1,11 @@
 #!/usr/bin/env bash
-# Build target/planet-synth.clap and its test hosts on Windows x86-64, in an
+# Build target/planet-synth.clap, target/planet-synth.vst3 (the same plugin with
+# clap-wrapper linked in) and the test hosts on Windows x86-64, in an
 # MSYS2 CLANG64 shell. Needs only clang and curl; no ClojureNative or Nix.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 [[ ${MSYSTEM:-} == CLANG64 ]] || { echo "build-clap-win: run in an MSYS2 CLANG64 shell" >&2; exit 1; }
-mkdir -p target/deps
+mkdir -p target/deps/vst3
 
 # The versions of flake.lock's nixpkgs.
 fetch() { # name url sha256
@@ -22,6 +23,10 @@ fetch clap https://github.com/free-audio/clap/archive/1.2.10.tar.gz 58fdb977c667
 fetch imgui https://github.com/ocornut/imgui/archive/refs/tags/v1.93.0.tar.gz f7bf6bc76e5d79d40d751096663e6c5d18daf08129dd52e7f7b09e4251c8eeee
 fetch pugl https://github.com/lv2/pugl/archive/edd13c1b952b16633861855fcdbdd164e87b3c0a.tar.gz eb6106c8413596bd2bd25e1a2c3766b5c46143f513713301cd2eae49cf1f3893
 fetch stb https://github.com/nothings/stb/archive/31c1ad37456438565541f4919958214b6e762fb4.tar.gz e4e3bba9c572a4a4148373a914d88ea0f0d11de8cc2c66739926e7eca0223319
+fetch clap-wrapper https://github.com/free-audio/clap-wrapper/archive/c3a2531a5e66572b4246fc64271e2103d0de37bb.tar.gz 0f24e186998194b8cd8625b7c2fdba8fe6d298863ae824480e0f34f4db7ae306
+fetch vst3/base https://github.com/steinbergmedia/vst3_base/archive/3d2e82f8e6bff59c1d8b7a27491a29c2286b5206.tar.gz 8f1d5f9ac0cd1e916ca3a196f5ee080ec4301b0b10a7ee7e564013f5d58b03cd
+fetch vst3/pluginterfaces https://github.com/steinbergmedia/vst3_pluginterfaces/archive/31d6eeba6daaa3e2a8bfbe3e7a90ca0b7fbfbc1c.tar.gz 7c9d19af0e81711edde34c3eb2e5e6d150ae1f449501bb5b352605b9590654d7
+fetch vst3/public.sdk https://github.com/steinbergmedia/vst3_public_sdk/archive/a3911a4615dabbfdfd9d181ee26b05c70c289a95.tar.gz 4cc8a9a57a970172b1efbef62025ae4f0656e132eed994f0e15ed19dfd9b0bb3
 mkdir -p target/deps/include/stb
 cp -f target/deps/stb/stb_image.h target/deps/include/stb/
 
@@ -76,19 +81,31 @@ if [[ ! -f target/mars-64.i16 || -n $(find maps/mars-vm-128.i16 native/clap/halv
   mv -f target/mars-64.i16.tmp target/mars-64.i16
 fi
 
+CLAP_WRAPPER_SRC=target/deps/clap-wrapper VST3_SDK_SRC=target/deps/vst3 clap_include=(-I target/deps/clap/include)
+# The SDK uses std::terminate without including its header.
+vst3_cc=(clang++ -include exception)
+source scripts/build-vst3
+
 # Static, so that it needs no MSYS2 DLLs.
-out=target/planet-synth.clap
-clang++ "${flags[@]}" -shared -static native/clap/plugin.cpp native/planet/{window,file_drag_win,win,earth}.cpp \
-  native/planet/earth_data.S native/clap/map_data.S target/libgui.a "${libs[@]}" -Wl,-s -o "$out.tmp"
-dlls=$(objdump -p "$out.tmp" | sed -n 's/.*DLL Name: //p' | sort -fu)
-if grep -viE '^(api-ms-win-[a-z0-9-]*|kernel32|user32|gdi32|opengl32|dwmapi|shell32|ole32|winhttp)\.dll$' <<<"$dlls"; then
-  echo "build-clap-win: needs the DLLs above, which Windows doesn't have" >&2; exit 1
-fi
-exports=$(llvm-readobj --coff-exports "$out.tmp" | sed -n 's/^ *Name: //p' | tr -d '\r')
-[[ $exports == clap_entry ]] || { echo "build-clap-win: exports $exports" >&2; exit 1; }
-mv -f "$out.tmp" "$out"
+library() { # file "exported symbols" [flags and objects...]
+  local out=$1 wanted=$2 dlls exports
+  shift 2
+  clang++ "${flags[@]}" -shared -static "$@" native/clap/plugin.cpp native/planet/{window,file_drag_win,win,earth}.cpp \
+    native/planet/earth_data.S native/clap/map_data.S target/libgui.a "${libs[@]}" -Wl,-s -o "$out.tmp"
+  dlls=$(objdump -p "$out.tmp" | sed -n 's/.*DLL Name: //p' | sort -fu)
+  if grep -viE '^(api-ms-win-[a-z0-9-]*|kernel32|user32|gdi32|opengl32|dwmapi|shell32|ole32|winhttp)\.dll$' <<<"$dlls"; then
+    echo "build-clap-win: $out needs the DLLs above, which Windows doesn't have" >&2; exit 1
+  fi
+  exports=$(llvm-readobj --coff-exports "$out.tmp" | sed -n 's/^ *Name: //p' | tr -d '\r' | LC_ALL=C sort | xargs)
+  [[ $exports == "$wanted" ]] || { echo "build-clap-win: $out exports $exports" >&2; exit 1; }
+  mv -f "$out.tmp" "$out"
+  echo "$out: $(stat -c %s "$out") bytes"
+}
+library target/planet-synth.clap clap_entry
+mkdir -p target/planet-synth.vst3/Contents/x86_64-win
+library target/planet-synth.vst3/Contents/x86_64-win/planet-synth.vst3 "ExitDll GetPluginFactory InitDll" \
+  "${vst3_flags[@]}" target/vst3/*.o
 
 clang++ "${flags[@]}" -static native/clap/test_host.cpp -o target/clap-host.exe
 clang++ "${flags[@]}" -static native/clap/gui_host.cpp native/host/drag.cpp -lgdi32 -luser32 -o target/clap-gui-host.exe
 clang++ "${flags[@]}" -static test/planet/drop_target_win.cpp -lole32 -luuid -lshell32 -luser32 -o target/drop-target.exe
-echo "$out: $(stat -c %s "$out") bytes"
