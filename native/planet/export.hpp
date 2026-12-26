@@ -61,7 +61,9 @@ namespace planet
   // In the home directory, as Flatpak apps have a /tmp of their own.
   inline std::filesystem::path export_folder()
   {
-#ifdef _WIN32
+#ifdef __EMSCRIPTEN__
+    return "your browser's downloads";
+#elif defined(_WIN32)
     if(auto const own = win::env(L"PLANET_EXPORT_DIR"); !own.empty()) return win::wide(own);
     auto const home = win::env(L"USERPROFILE");
     return home.empty() ? std::filesystem::path() : std::filesystem::path(win::wide(home)) / "planet-synth" / "wavetables";
@@ -81,6 +83,10 @@ namespace planet
   // is there already.
   inline exported save_new(std::filesystem::path const &folder, std::string const &name, std::string const &bytes)
   {
+#ifdef __EMSCRIPTEN__
+    web::download(name + ".wt", bytes);
+    return { name + ".wt", "" };
+#endif
     if(folder.empty()) return { "", "no home directory" };
     std::error_code bad;
     std::filesystem::create_directories(folder, bad);

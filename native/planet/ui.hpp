@@ -273,6 +273,7 @@ namespace planet
     }
     if(hint()) ImGui::SetTooltip("Saves a .wt file for Bitwig or Surge XT in\n%s", text_of(export_folder()).c_str());
 
+#ifndef __EMSCRIPTEN__ // a web page can't drag files to other programs
     terrain_button("Drag Wavetable", c, ImVec2(corner.x, corner.y + line));
     bool const held = ImGui::IsItemActive();
     if(hint() && !held) ImGui::SetTooltip("Drag from here onto a wavetable synth.\nAlso saves the .wt file.");
@@ -292,6 +293,7 @@ namespace planet
       if(w.drag_state() == file_drag::state::cancelled) say("Not dropped. The file is in " + text_of(export_folder()));
       if(w.drag_state() == file_drag::state::failed) say("The drop failed. The file is in " + text_of(export_folder()));
     }
+#endif
     if(m.notice.empty() || ImGui::GetTime() > m.notice_until) return;
     // Wrapped, as paths can be long.
     float const most = ImGui::GetIO().DisplaySize.x / 2;

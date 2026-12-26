@@ -11,6 +11,8 @@
 
 #ifdef _WIN32
   #include "planet/win.hpp"
+#elif defined(__EMSCRIPTEN__)
+  #include "web/web.hpp"
 #else
   #include <spawn.h>
   #include <sys/wait.h>
@@ -62,6 +64,8 @@ namespace planet
   // paths set for this app or the plugin's host could break the browser.
 #ifdef _WIN32
   inline bool open_url(std::string const &url) { return win::open_url(url); }
+#elif defined(__EMSCRIPTEN__)
+  inline bool open_url(std::string const &url) { return web::open_url(url); }
 #else
   inline bool open_url(std::string const &url)
   {

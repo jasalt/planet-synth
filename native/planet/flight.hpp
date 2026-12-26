@@ -27,6 +27,9 @@
 #ifdef _WIN32
   #include "planet/win.hpp"
 #endif
+#ifdef __EMSCRIPTEN__
+  #include <emscripten/threading.h>
+#endif
 #include <unistd.h>
 
 namespace planet
@@ -160,6 +163,9 @@ namespace planet
 #elif defined(_WIN32)
     static void futex_wait(std::atomic<int> &word, int value) { win::wait(word, value); }
     static void futex_wake(std::atomic<int> &word) { win::wake(word); }
+#elif defined(__EMSCRIPTEN__) // where std::atomic's wait polls
+    static void futex_wait(std::atomic<int> &word, int value) { emscripten_futex_wait(&word, std::uint32_t(value), INFINITY); }
+    static void futex_wake(std::atomic<int> &word) { emscripten_futex_wake(&word, INT_MAX); }
 #else
     static void futex_wait(std::atomic<int> &word, int value) { word.wait(value); }
     static void futex_wake(std::atomic<int> &word) { word.notify_all(); }

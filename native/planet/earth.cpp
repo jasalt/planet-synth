@@ -1,6 +1,8 @@
 #include "planet/earth.hpp"
 #ifdef _WIN32
   #include "planet/win.hpp"
+#elif defined(__EMSCRIPTEN__)
+  #include "web/web.hpp"
 #else
   #include <curl/curl.h>
   #include <dlfcn.h>
@@ -86,6 +88,14 @@ namespace planet
     }
     std::FILE *open_tile(std::string const &file) { return win::open(file, L"rb"); }
     void save(std::string const &file, bytes const &data) { win::save(file, data); }
+#elif defined(__EMSCRIPTEN__)
+    struct http
+    {
+      bytes get(std::string const &url, earth_tiles &) { return web::get(url, limit); }
+    };
+    std::string cache_dir() { return {}; } // the browser has its own cache
+    std::FILE *open_tile(std::string const &) { return nullptr; }
+    void save(std::string const &, bytes const &) {}
 #else
     // Resolve only on opt-in: hosts need not ship curl to open the plugin.
     struct http

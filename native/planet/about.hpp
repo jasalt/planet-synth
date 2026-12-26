@@ -30,15 +30,19 @@ namespace planet
       ImGui::Separator();
       ImGui::TextUnformatted("Made with");
       constexpr char const *parts[][2] = { { "Dear ImGui", "MIT" },
+#ifndef __EMSCRIPTEN__
                                            { "Pugl", "ISC" },
+#endif
                                            { "stb_image", "MIT" },
-#ifdef PLANET_PLUGIN
+#ifdef __EMSCRIPTEN__
+                                           { "Emscripten", "MIT" },
+#elif defined(PLANET_PLUGIN)
                                            { "CLAP", "MIT" },
 #else // the live app
                                            { "ClojureNative", "MPL-2.0" },
                                            { "PortAudio", "MIT" },
 #endif
-#ifndef _WIN32 // which has its own HTTP client
+#if !defined(_WIN32) && !defined(__EMSCRIPTEN__) // which have their own HTTP clients
                                            { "libcurl", "curl license" },
 #endif
 #ifdef PLANET_VST3
