@@ -89,6 +89,16 @@
     in
     {
       devShells = nixpkgs.lib.genAttrs [ "x86_64-linux" "aarch64-darwin" ]
-        (system: { default = shell system; });
+        (system: { default = shell system; } // nixpkgs.lib.optionalAttrs (system == "x86_64-linux") {
+          # `nix develop .#web`: the browser version. Needs no ClojureNative.
+          web = with nixpkgs.legacyPackages.${system}; mkShellNoCC {
+            packages = [ emscripten python3 nodejs chromium ];
+            PLANET_WEB_ENV = "1";
+            IMGUI_SRC = "${imgui.src}";
+            STB_SRC = "${stb.src}";
+            STB_INCLUDE = "${stb}/include";
+            EMSCRIPTEN_ROOT = "${emscripten}/share/emscripten";
+          };
+        });
     };
 }
