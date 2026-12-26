@@ -1,179 +1,125 @@
-# planet-synth
+# Planet Synth
 
-A synth whose wavetable is scanned from Mars or Earth elevation data. See
-[docs/PLAN.md](docs/PLAN.md) for the design; tasks are tracked with `bd`.
+A wavetable synth that plays the landscape of Mars and Earth. The strip of land
+below you is the sound: fly over canyons and mountains while you hold a note, and
+the timbre follows the terrain.
 
-```sh
-nix develop            # shell with ClojureNative, PortAudio and (on Linux) ALSA
-scripts/fetch-map      # download the Mars map (94 MB, once)
-./dev                  # sound and an nREPL server (port in .nrepl-port)
-./run-tests            # all tests, or ./run-tests <name>
-scripts/generate       # after changing params, palette or places.jank
-scripts/build-clap     # target/planet-synth.clap and target/planet-synth.vst3
-scripts/validate-clap  # clap-validator (downloads and builds it once)
-scripts/validate-vst3  # Steinberg's validator (builds it once)
-scripts/package        # both in a .tar.gz (Linux) or .zip (macOS) for a release, with the license notices
-scripts/stress         # 10-minute flight, checked for clicks and xruns
-```
+![Planet Synth flying over Valles Marineris on Mars](docs/planet-synth.png)
 
-The `ui` and `clap` tests open windows. Without a display, run them in Xvfb with
-Mesa's softpipe driver, as llvmpipe crashes in the `ui` test. On a real display they
-move the mouse pointer.
+- CLAP and VST3 instrument for Linux, Windows and macOS
+- Fly by dragging the terrain, or automate the flight over Mars from your DAW
+- Mars and four Earth landmarks work offline; the rest of Earth can be streamed
+- Export wavetables as `.wt` files for Bitwig and Surge XT
+- 8 voices, with velocity and pitch bend (±2 semitones)
 
-```sh
-env -u WAYLAND_DISPLAY GALLIUM_DRIVER=softpipe LIBGL_ALWAYS_SOFTWARE=1 \
-  xvfb-run -a -s "-screen 0 1920x1200x24" ./run-tests
-```
+It is an oscillator with a simple envelope. Add filters, modulation and effects
+in your DAW.
 
-On macOS (Apple silicon, with Xcode or its command line tools) the tests don't
-move the pointer, and skip dragging the wavetable to another program. The window
-runs on the main thread there, so a program of your own with a window must keep
-calling `planet::idle` (`native/host/idle.hpp`), as `./dev` does.
+## Install
 
-At the REPL:
+Download the package for your system from the
+[releases page](https://github.com/jasalt/planet-synth/releases).
 
-```clojure
-(require '[planet.core :as planet] '[planet.ui :as ui])
-(planet/start!)
-(ui/open!)
-(planet/note-on! 45)
-(planet/fly! {:lat -13.4 :lon 300 :heading 90 :width 6})
-```
-
-`planet/live-scan!`, `planet/live-voice!`, `ui/live-ui!` and `ui/live-view!`
-replace running C++ code. `scripts/check-cpp` checks the syntax first, since the
-JIT's parser can hang on typing errors. Code that doesn't compile throws and the
-old code stays.
-
-Every version is kept, so switching back needs no compiling:
-
-```clojure
-(require '[planet.live :as live])
-(def soft (live/compile! :scanner "scan_strip(work, m, s, out); for(float &x : out.data) x *= 0.5f;"))
-(live/use! soft)
-(live/undo! :scanner)
-```
-
-Patches are plain maps; `planet.patch` compares, blends and varies them:
-
-```clojure
-(require '[planet.patch :as patch])
-(def here (planet/state))
-(planet/fly! (patch/between here (assoc here :width 12 :tilt -0.8) 0.4))
-```
-
-Scenes are data too: steps that jump, move, wait and play notes:
-
-```clojure
-(require '[planet.scene :as scene])
-(scene/play! [[:at here] [:on 45] [:go 8 {:width 12}] [:off 45] [:wait 1]])
-(scene/stop!)
-```
-
-After editing a namespace, `(require 'planet.core :reload)` keeps the sound, held
-notes, patch and live code versions. Don't name a function like one in
-`clojure.core`: jank then refuses to reload the namespace.
-
-`planet.wavs/render!` renders a scene to `target/wavs`, with chosen live code
-versions if wanted: `(wavs/render! ["soft" scene] {:scanner soft :check? false})`.
-
-The link over the terrain opens the current place in your browser:
-OpenStreetMap for Earth, NASA's Mars Trek for Mars.
-
-**Export Wavetable** saves the wavetable of the current place as a `.wt` file (64
-waves of 2048 samples) for Bitwig and Surge XT, in `~/planet-synth/wavetables` or
-`$PLANET_EXPORT_DIR`. Nothing is overwritten. To use it in Bitwig, drag from
-**Drag Wavetable** onto a wavetable synth, or import the folder in its wavetable
-browser. At the REPL, `(planet/export!)` saves too.
-
-In the window, drag the terrain or the overview map to fly. Drag knobs up and
-down (Shift: fine, double-click: default).
-
-To install the plugin, close Bitwig and copy `target/planet-synth.clap` to
-`~/.clap/`, or on macOS to `~/Library/Audio/Plug-Ins/CLAP/` (`cp -R`, as it is a
-folder there). On Windows see below.
-
-### CLAP or VST3
-
-Use the CLAP if your host supports it. The VST3 is the same plugin inside
-[clap-wrapper](https://github.com/free-audio/clap-wrapper), for hosts without
-CLAP. It doesn't need the CLAP installed. The wrapper runs the window's timer at
-most every 30 ms, so the VST3's window draws about 33 frames per second at most,
-against about 60 in the CLAP. The sound isn't affected.
-
-`planet-synth.vst3` is a folder on every system. Copy all of it (`cp -R`) to:
-
-| System | Folder |
+| System | Needs |
 |---|---|
-| Linux | `~/.vst3/` |
-| macOS | `~/Library/Audio/Plug-Ins/VST3/` |
-| Windows | `%LOCALAPPDATA%\Programs\Common\VST3\` |
+| Linux x86-64 | glibc 2.32 or newer, OpenGL 3.3, X11 or XWayland |
+| Windows x86-64 | OpenGL 3.3 |
+| macOS | Apple silicon |
 
-The VST3's ID is made from the CLAP's ID, so changing that would break saved projects.
+Close your DAW, then copy the plugin to the folder below. Create the folder if it
+doesn't exist.
 
-On Linux, the Nix flake expects a `clojurenative` checkout next to this directory.
+| System | `planet-synth.clap` | `planet-synth.vst3` (the whole folder) |
+|---|---|---|
+| Linux | `~/.clap/` | `~/.vst3/` |
+| Windows | `%LOCALAPPDATA%\Programs\Common\CLAP\` | `%LOCALAPPDATA%\Programs\Common\VST3\` |
+| macOS | `~/Library/Audio/Plug-Ins/CLAP/` | `~/Library/Audio/Plug-Ins/VST3/` |
 
-## Windows
+**CLAP or VST3?** Use the CLAP if your DAW supports it. They sound the same, but
+the VST3's window draws at most about 33 frames per second, against about 60 in
+the CLAP.
 
-Only the plugin runs on Windows (x86-64), not the REPL. Build it in an MSYS2
-CLANG64 shell with clang and python, after copying `maps/mars-vm-128.i16` there:
+**On macOS**, the plugins aren't notarized by Apple, so macOS blocks them after a
+download. To allow them, run the line for the one you copied in Terminal:
 
 ```sh
-scripts/build-clap-win   # target/planet-synth.clap, .vst3 and the test hosts
-scripts/package          # both in a zip for a release, with the license notices
+xattr -dr com.apple.quarantine ~/Library/Audio/Plug-Ins/CLAP/planet-synth.clap
+xattr -dr com.apple.quarantine ~/Library/Audio/Plug-Ins/VST3/planet-synth.vst3
 ```
 
-The window needs OpenGL 3.3. Without it the plugin still plays.
+## First flight
 
-[docs/windows-testing.md](docs/windows-testing.md) describes building and testing
-from Linux in a VM, with Bitwig on a virtual sound card and software OpenGL.
+1. Add Planet Synth to an instrument track and hold a low note.
+2. Drag the terrain to fly, or click the small map to jump somewhere else.
+3. Turn **Morph** to move through the land in view. The bright line on the terrain
+   is the wave you hear, also drawn next to the map.
+4. Turn **Heading** to cross the same place in another direction.
+5. On Mars, record the flight as automation in your DAW.
 
-To install, close Bitwig and copy `planet-synth.clap` to
-`%LOCALAPPDATA%\Programs\Common\CLAP\` (create the folder if needed). It is one
-file and needs no other DLLs. For the VST3 see [above](#clap-or-vst3). Wavetables go to
-`%USERPROFILE%\planet-synth\wavetables`, and Earth tiles to
-`%LOCALAPPDATA%\planet-synth`.
+Rough land sounds bright and complex. Smooth land sounds softer, and flat plains
+are quieter.
 
-To check in Bitwig: it loads and plays, a flight records and replays as
-automation, a saved project restores, the window survives closing and reopening
-and has the right size on a scaled display, and **Drag Wavetable** drops onto a
-wavetable synth.
+## Controls
+
+Drag knobs up and down. Hold Shift for fine control, and double-click for the
+default.
+
+| Control | What it does |
+|---|---|
+| **Latitude**, **Longitude** | Where you are |
+| **Heading** | The direction you fly in |
+| **Width** | How much land fits in one wave. Narrow strips hold less detail and sound darker |
+| **Length** | How much land Morph travels through |
+| **Morph** | Position in the wavetable, from the near edge of the land to the far edge |
+| **Tilt** | Darker to the left, brighter to the right |
+| **Phase alignment** | Lines up neighbouring waves, which changes how Morph sounds |
+| **Attack**, **Release** | Fade in and out of each note |
+| **Level** | Volume |
+
+All of them can be automated. Latitude and Longitude automation only moves you
+on Mars.
+
+**Open in Mars Trek** or **Open in OpenStreetMap** shows the current place in
+your web browser.
 
 ## Earth
 
-Click **Earth** for the Grand Canyon. The landmarks play offline. Choose one or
-click the world map, then drag the terrain for fine positioning. **− / +**
-change the scale. Earth uses Web Mercator (±85°); distances are approximate.
-Zoom stops at 10 because higher levels can lose the seabed.
+Click **Earth** to go to the Grand Canyon. **Everest**, **Mariana** and **Fjords**
+are one click away, and all four play offline. Click the world map to go anywhere
+else, then drag the terrain to fine-tune. **−** and **+** change the scale.
 
-**Stream S3** opts this instance into network access. The server sees your IP
-and the visited tile coordinates. The plugin fetches a 3×3 neighbourhood and
-switches to it when complete. Until then it uses the previous patch if nearby,
-an embedded landmark tile or a very coarse world map (possibly almost silent;
-the window then says **Coarse map**).
-Toggle streaming off and on to retry. The PNG cache in
-`$XDG_CACHE_HOME/planet-synth` (default `~/.cache/planet-synth`, inside the
-app cache in Flatpak) has no size limit; remove it with the app closed if needed.
-`PLANET_TILES_URL` overrides the HTTPS Terrarium root, without a trailing slash.
+Away from the landmarks, only a very coarse map is built in. It can be almost
+silent, and the window then says **Coarse map**. Click **Stream S3** to download
+detailed terrain:
 
-At the REPL, `(planet/fly! {:world :earth :lat 27.988 :lon 86.925 :zoom 8})`
-or `(planet/travel! :everest)` goes to Earth and `(planet/fly! {:world :mars})` returns. `(planet/state)` holds
-the world and place too. Streaming can only be allowed in the window.
+- The tile server sees your IP address and the places you visit.
+- The new terrain plays once the counter reaches **9/9**. If loading fails,
+  switch streaming off and on to retry.
+- Save your project after **9/9** to keep that terrain in it (about 1.2 MB). It
+  then plays without a connection.
+- Permission to stream isn't saved, so projects always open offline.
 
-World, Earth coordinates and zoom are local to the instrument. The original DAW
-latitude/longitude parameters still control Mars only. Width and length automate
-as before but scale with Earth zoom. Save after **9/9** to include the active
-terrain in the project (~1.2 MB). Network permission is not saved. See
-[maps/README.md](maps/README.md) for sources.
+Downloaded tiles are kept in `~/.cache/planet-synth`, or
+`%LOCALAPPDATA%\planet-synth` on Windows. The folder has no size limit. You can
+delete it while the plugin is closed.
 
-## Origin
+## Use the wavetables in other synths
 
-Audio drivers, MIDI input and build scripts are adapted from
-[jank-synth](https://github.com/jasalt/jank-synth) at commit `91e4163`
-(MIT, see [LICENSE.jank-synth](LICENSE.jank-synth)). Its editor, patch compiler, DaisySP nodes,
-sequencer and sample registry were left out.
+**Export Wavetable** saves the current place as a `.wt` file with 64 waves of 2048
+samples, for Bitwig and Surge XT. Files go to `planet-synth/wavetables` in your
+home folder, and nothing is overwritten.
 
-## License
+You can also drag from **Drag Wavetable** straight onto a wavetable synth, or
+import the folder in Bitwig's wavetable browser.
+
+## Development
+
+Planet Synth can also run as a standalone app whose sound and graphics code you
+can change while it plays, from a ClojureNative (formerly jank) REPL. See
+[docs/development.md](docs/development.md) for that, building from source and how
+it works.
+
+## License and credits
 
 Copyright (C) 2026 Jarkko Saltiola
 
@@ -184,4 +130,9 @@ version. It comes without any warranty. See [LICENSE](LICENSE).
 
 SPDX-License-Identifier: GPL-2.0-or-later
 
-The map data isn't covered by this license; see [maps/README.md](maps/README.md).
+The map data isn't covered by this license. Mars elevation is from NASA / JPL /
+GSFC, MOLA Science Team, and Earth elevation from Mapzen Terrain Tiles. See
+[maps/README.md](maps/README.md) for sources and credits.
+
+Some code is adapted from [jank-synth](https://github.com/jasalt/jank-synth) (MIT,
+see [LICENSE.jank-synth](LICENSE.jank-synth)).
