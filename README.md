@@ -89,9 +89,34 @@ down (Shift: fine, double-click: default).
 
 To install the plugin, close Bitwig and copy `target/planet-synth.clap` to
 `~/.clap/`, or on macOS to `~/Library/Audio/Plug-Ins/CLAP/` (`cp -R`, as it is a
-folder there).
+folder there). On Windows see below.
 
 On Linux, the Nix flake expects a `clojurenative` checkout next to this directory.
+
+## Windows
+
+Only the plugin runs on Windows (x86-64), not the REPL. Build it in an MSYS2
+CLANG64 shell with clang and python, after copying `maps/mars-vm-128.i16` there:
+
+```sh
+scripts/build-clap-win   # target/planet-synth.clap and the test hosts
+```
+
+The window needs OpenGL 3.3. Without it the plugin still plays.
+
+[docs/windows-testing.md](docs/windows-testing.md) describes building and testing
+from Linux in a VM, with Bitwig on a virtual sound card and software OpenGL.
+
+To install, close Bitwig and copy `planet-synth.clap` to
+`%LOCALAPPDATA%\Programs\Common\CLAP\` (create the folder if needed). It is one
+file and needs no other DLLs. Wavetables go to
+`%USERPROFILE%\planet-synth\wavetables`, and Earth tiles to
+`%LOCALAPPDATA%\planet-synth`.
+
+To check in Bitwig: it loads and plays, a flight records and replays as
+automation, a saved project restores, the window survives closing and reopening
+and has the right size on a scaled display, and **Drag Wavetable** drops onto a
+wavetable synth.
 
 ## Earth
 
