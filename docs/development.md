@@ -34,6 +34,33 @@ CLAP installed.
 | `src/planet/` | REPL API, and the tables that generate C++ headers |
 | `test/planet/` | Tests |
 
+### C++ and ClojureNative
+
+Approximate lines of code in December 2026, without blank lines and full-line
+comments. C++ includes the Objective-C++ for macOS.
+
+| Part | C++ | Cljn | Split |
+|---|---|---|---|
+| App and plugin | 5,800 | 950 | 86 / 14 |
+| Tests | 1,300 | 850 | 61 / 39 |
+| Total | 7,100 | 1,800 | 80 / 20 |
+
+C++ does everything that runs in real time or draws: the engine, scanner, terrain
+view, window, plugin, and audio and MIDI drivers.
+
+Cljn is the control and authoring layer:
+
+- **Source tables:** `params.jank`, `palette.jank` and `places.jank` define the
+  parameters, colours and landmarks. `scripts/generate` writes them to
+  `params.hpp`, `palette.hpp` and `places.hpp` in `native/planet/`. This is all
+  that Cljn contributes to the plugins.
+- **REPL control:** playing, flying, patches, scenes and rendering WAVs.
+- **Live code:** compiles and swaps the scanner, voice, UI and terrain view while
+  sound plays. The replacement code is itself C++, given as a string.
+- **Tests:** Cljn runs the suite, with many of the detailed checks in C++.
+
+### Rules and limits
+
 - The audio thread never allocates or locks. A worker thread scans new wavetables,
   at most 30 per second, and the engine crossfades to them.
 - Parameter IDs in `src/planet/params.jank` are permanent, because projects and

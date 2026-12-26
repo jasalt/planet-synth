@@ -120,10 +120,14 @@ import the folder in Bitwig's wavetable browser.
 
 ## Development
 
-Planet Synth can also run as a standalone app whose sound and graphics code you
-can change while it plays, from a ClojureNative (formerly jank) REPL. See
-[docs/development.md](docs/development.md) for that, building from source and how
-it works.
+The synth and its window are written in C++ (about 80% of the code).
+[ClojureNative](https://github.com/clojurenative/clojurenative) (formerly jank,
+about 20%) defines the parameters, runs the tests and drives a standalone app
+whose sound and graphics code you can change while it plays. The plugins are pure
+C++ at runtime.
+
+See [docs/development.md](docs/development.md) for the architecture, building from
+source and live coding.
 
 ## License and credits
 
