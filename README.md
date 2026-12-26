@@ -12,7 +12,7 @@ scripts/generate       # after changing params, palette or places.jank
 scripts/build-clap     # target/planet-synth.clap and target/planet-synth.vst3
 scripts/validate-clap  # clap-validator (downloads and builds it once)
 scripts/validate-vst3  # Steinberg's validator (builds it once)
-scripts/package        # both in a .tar.gz for a release, with the license notices (Linux)
+scripts/package        # both in a .tar.gz (Linux) or .zip (macOS) for a release, with the license notices
 scripts/stress         # 10-minute flight, checked for clicks and xruns
 ```
 
