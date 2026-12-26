@@ -5,6 +5,7 @@
 #include "planet/window.hpp"
 
 #include <imgui.h>
+#include "planet/about.hpp"
 #include "planet/earth_ui.hpp"
 #include "planet/export.hpp"
 #include "planet/links.hpp"
@@ -329,6 +330,7 @@ namespace planet
 
     ImGui::SetCursorScreenPos({gap, gap});
     world_bar(m);
+    about(c, ImVec2(all.x - gap, gap));
     float const top = 36, wide = all.x - 2 * gap, bottom = all.y - gap - 2 * row, high = std::max(1.0f, bottom - top - gap);
     if(m.world)
     {

@@ -239,7 +239,7 @@ namespace
   char const *const features[] = { CLAP_PLUGIN_FEATURE_INSTRUMENT, CLAP_PLUGIN_FEATURE_SYNTHESIZER,
                                    CLAP_PLUGIN_FEATURE_STEREO, nullptr };
   clap_plugin_descriptor_t const descriptor = {
-    CLAP_VERSION_INIT, "fi.saltiolacode.planet-synth", "Planet Synth", "planet-synth", "", "", "", "0.2.0-dev",
+    CLAP_VERSION_INIT, "fi.saltiolacode.planet-synth", "Planet Synth", "planet-synth", "", "", "", planet::version,
     "Terrain as wavetable", features,
   };
 
