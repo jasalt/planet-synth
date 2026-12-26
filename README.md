@@ -12,6 +12,7 @@ scripts/generate       # after changing params, palette or places.jank
 scripts/build-clap     # target/planet-synth.clap and target/planet-synth.vst3
 scripts/validate-clap  # clap-validator (downloads and builds it once)
 scripts/validate-vst3  # Steinberg's validator (builds it once)
+scripts/package        # both in a .tar.gz for a release, with the license notices (Linux)
 scripts/stress         # 10-minute flight, checked for clicks and xruns
 ```
 
@@ -119,7 +120,7 @@ CLANG64 shell with clang and python, after copying `maps/mars-vm-128.i16` there:
 
 ```sh
 scripts/build-clap-win   # target/planet-synth.clap, .vst3 and the test hosts
-scripts/package-win      # both in a zip for a release, with the license notices
+scripts/package          # both in a zip for a release, with the license notices
 ```
 
 The window needs OpenGL 3.3. Without it the plugin still plays.

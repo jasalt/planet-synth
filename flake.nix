@@ -66,6 +66,8 @@
           PLANET_NIX_ENV = "1";
           IMGUI_SRC = "${pkgs.imgui.src}";
           PUGL_SRC = "${pkgs.pugl.src}";
+          CLAP_SRC = "${pkgs.clap.src}"; # these two for their licenses
+          STB_SRC = "${pkgs.stb.src}";
           CLAP_WRAPPER_SRC = "${github "free-audio" "clap-wrapper" "c3a2531a5e66572b4246fc64271e2103d0de37bb" "sha256-wwAuVtW9bEU4/XGXKFaXIweAqFso0GXg2g4LeVu/11E="}";
           VST3_SDK_SRC = "${vst3Sdk}";
           JANK = "${jankPkg}/bin/jank";

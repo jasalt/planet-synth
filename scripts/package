@@ -1,0 +1,122 @@
+#!/usr/bin/env bash
+# Zip the CLAP, the VST3 and the license notices of everything linked into them
+# as target/planet-synth-<version>-windows-x86_64.zip, or on Linux as
+# target/planet-synth-<version>-linux-x86_64.tar.gz. Run after build-clap-win in
+# the same shell, or after build-clap inside `nix develop`.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+[[ $(uname) != Darwin ]] || { echo "package: not written for macOS yet" >&2; exit 1; }
+python=python3
+command -v python3 >/dev/null || python=python
+$python - <<'PY'
+import io, os, re, subprocess, sys, tarfile, zipfile
+from pathlib import Path
+
+read = lambda p: Path(p).read_text(encoding='utf-8').replace('\r\n', '\n').strip() + '\n'
+def part(path, pattern):
+    found = re.search(pattern, read(path), re.S)
+    assert found, f'package: no notice in {path}'
+    return found[1].strip() + '\n'
+
+version = part('native/planet/about.hpp', r'version = "([^"]+)"').strip()
+windows = not sys.platform.startswith('linux')
+if windows:
+    deps = {d: 'target/deps/' + d for d in ('imgui', 'pugl', 'clap', 'stb', 'clap-wrapper', 'vst3')}
+else:
+    deps = {'imgui': os.environ['IMGUI_SRC'], 'pugl': os.environ['PUGL_SRC'], 'clap': os.environ['CLAP_SRC'],
+            'stb': os.environ['STB_SRC'], 'clap-wrapper': os.environ['CLAP_WRAPPER_SRC'], 'vst3': os.environ['VST3_SDK_SRC']}
+imgui = read(deps['imgui'] + '/LICENSE.txt')
+mit = imgui[imgui.index('Permission is hereby granted'):]
+draw = deps['imgui'] + '/imgui_draw.cpp'
+clean = part(draw, r'// MIT License / (Copyright \(c\) 2004, 2005 Tristan Grimmer)\n')
+forever = part(draw, r'// MIT license / (Copyright \(c\) 2026 Disco Hello, [^\n]*)\n')
+
+notices = [
+    ('Dear ImGui', imgui),
+    ('ProggyClean font (in Dear ImGui)', clean + '\n' + mit),
+    ('ProggyForever font (in Dear ImGui)', forever + '\n' + mit),
+    ('stb_image, and stb_truetype, stb_textedit and stb_rect_pack (in Dear ImGui)', read(deps['stb'] + '/LICENSE')),
+    ('Pugl', read(deps['pugl'] + '/COPYING')),
+    ('CLAP', read(deps['clap'] + '/LICENSE')),
+    ('clap-wrapper (only in the VST3)', read(deps['clap-wrapper'] + '/LICENSE')),
+    ('{fmt} (only in the VST3)', part(deps['clap-wrapper'] + '/libs/fmt/fmt/format.h', r'/\*(.*?)\*/')),
+    ('VST3 SDK (only in the VST3)', part(deps['vst3'] + '/public.sdk/LICENSE.txt', r'(MIT License.*?SOFTWARE\.)\n')),
+    ('jank-synth', read('LICENSE.jank-synth')),
+]
+if windows: # On Linux the C++ library is the system's.
+    system = subprocess.check_output(['cygpath', '-m', '/clang64/share/licenses'], text=True).strip()
+    notices += [
+        ('libc++, libunwind and compiler-rt (LLVM)', read(system + '/libc++/LICENSE')),
+        ('MinGW-w64 runtime', read(system + '/crt/COPYING.MinGW-w64-runtime.txt')),
+        ('winpthreads', read(system + '/winpthreads/COPYING')),
+    ]
+line = '=' * 78 + '\n'
+third = 'Planet Synth contains the software below. Its own license is in LICENSE.txt.\n\n'
+third += ''.join(f'{line}{name}\n{line}\n{text}\n' for name, text in notices)
+
+credits = part('native/planet/earth_ui.hpp', r'TextUnformatted\(("Mapzen.*?")\);')
+credits = ''.join(re.findall(r'"((?:[^"\\]|\\.)*)"', credits)).replace('\\n', '\n')
+maps = f'''The map data in Planet Synth isn't covered by its license.
+
+Mars: Mars Global Surveyor MOLA Mission Experiment Gridded Data Record (MEGDR),
+MGS-M-MOLA-5-MEGDR-L3-V1.0.
+NASA / JPL / GSFC, MOLA Science Team (D. E. Smith et al., 2003)
+https://pds-geosciences.wustl.edu/missions/mgs/megdr.html
+
+Earth:
+{credits}
+https://registry.opendata.aws/terrain-tiles/
+https://github.com/tilezen/joerd/blob/master/docs/attribution.md
+'''
+
+if windows:
+    title, clap_dir, vst3_dir = 'Windows', '%LOCALAPPDATA%\\Programs\\Common\\CLAP\\', '%LOCALAPPDATA%\\Programs\\Common\\VST3\\'
+    needs = 'The window needs OpenGL 3.3.'
+else:
+    title, clap_dir, vst3_dir = 'Linux', '~/.clap/', '~/.vst3/'
+    needs = '''Needs glibc 2.32 or newer. The
+window needs OpenGL 3.3 and X11 or XWayland. Online Earth maps need libcurl.'''
+readme = f'''Planet Synth {version} for {title} x86-64
+by Jarkko Saltiola
+
+Use the CLAP if your host supports it. The VST3 is the same plugin for other
+hosts, but its window draws at most about 33 frames per second.
+
+Close the host and copy
+
+  planet-synth.clap   to  {clap_dir}
+  planet-synth.vst3   to  {vst3_dir}   (the whole folder)
+
+Create the folders if they don't exist. {needs}
+
+License: GPL-2.0-or-later, without any warranty. See LICENSE.txt,
+THIRD-PARTY-LICENSES.txt and MAP-CREDITS.txt.
+Source code of this version:
+https://github.com/jasalt/planet-synth/tree/{version}
+'''
+
+name = f'planet-synth-{version}-{title.lower()}-x86_64'
+vst3 = 'planet-synth.vst3/Contents/' + ('x86_64-win/planet-synth.vst3' if windows else 'x86_64-linux/planet-synth.so')
+files = []
+for f in ('planet-synth.clap', vst3):
+    data = Path('target', f).read_bytes()
+    assert version.encode() + b'\0' in data, f'package: {f} is not version {version}'
+    files.append((f, data, 0o755))
+for f, text in (('README.txt', readme), ('LICENSE.txt', read('LICENSE')),
+                ('THIRD-PARTY-LICENSES.txt', third), ('MAP-CREDITS.txt', maps)):
+    files.append((f, (text.replace('\n', '\r\n') if windows else text).encode(), 0o644))
+
+out = Path(f'target/{name}' + ('.zip' if windows else '.tar.gz'))
+out.unlink(missing_ok=True)
+if windows:
+    with zipfile.ZipFile(out, 'w', zipfile.ZIP_DEFLATED, compresslevel=9) as z:
+        for f, data, _ in files:
+            z.writestr(f'{name}/{f}', data)
+else:
+    with tarfile.open(out, 'w:gz') as t:
+        for f, data, mode in files:
+            i = tarfile.TarInfo(f'{name}/{f}')
+            i.size, i.mode, i.mtime = len(data), mode, int(Path('target/planet-synth.clap').stat().st_mtime)
+            t.addfile(i, io.BytesIO(data))
+print(f'{out}: {out.stat().st_size} bytes')
+PY
