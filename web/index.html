@@ -1,0 +1,243 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Planet Synth</title>
+<meta name="description" content="A wavetable synth that plays the landscape of Mars and Earth">
+<style>
+  * { box-sizing: border-box; }
+  html, body { margin: 0; height: 100%; overflow: hidden; }
+  body { display: flex; flex-direction: column; background: #0a0808; color: #e8d8c8; font: 14px system-ui, sans-serif; }
+  #stage { position: relative; flex: 1; min-height: 0; }
+  #canvas { display: block; width: 100%; height: 100%; touch-action: none; }
+  #start { position: absolute; inset: 0; display: grid; place-content: center; justify-items: center; gap: 12px;
+           padding: 16px; text-align: center; background: #0a0808cc; }
+  #start[hidden] { display: none; }
+  h1, p { margin: 0; }
+  button { padding: 6px 12px; border: 0; border-radius: 4px; background: #4a3028; color: inherit; font: inherit; cursor: pointer; }
+  button:disabled { cursor: default; opacity: .7; }
+  #play { padding: 12px 28px; font-size: 18px; }
+  #bar { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 14px; padding: 6px 10px; }
+  #bar span:last-child { margin-left: auto; }
+  a { color: #f0a070; }
+  #keys { position: relative; height: 84px; margin: 0 8px 8px; touch-action: none; user-select: none; -webkit-user-select: none; }
+  #keys div { position: absolute; top: 0; display: flex; align-items: end; justify-content: center; padding-bottom: 4px;
+              border-radius: 0 0 4px 4px; font-size: 11px; }
+  .white { height: 100%; background: #d8ccc0; color: #604838; border: 1px solid #0a0808; }
+  .black { height: 60%; background: #241a16; color: #c0a898; z-index: 1; }
+  #keys .down { background: #f08040; color: #000; }
+</style>
+</head>
+<body>
+<div id="stage">
+  <canvas id="canvas"></canvas>
+  <div id="start">
+    <h1>Planet Synth</h1>
+    <p>Hold a note and drag the terrain to fly.</p>
+    <button id="play" disabled>Loading…</button>
+    <p id="error" role="alert"></p>
+  </div>
+</div>
+<div id="bar">
+  <span>Play with keys A–K, or below. Z and X change the octave.</span>
+  <button id="midi" hidden>Connect MIDI</button>
+  <span><a href="https://github.com/jasalt/planet-synth" target="_blank" rel="noopener">Plugins and source</a> ·
+    <a href="licenses.txt" target="_blank">Licenses</a></span>
+</div>
+<div id="keys"></div>
+<script>
+'use strict';
+const $ = id => document.getElementById(id);
+const canvas = $('canvas'), play = $('play');
+const NOTE_ON = 1, NOTE_OFF = 2, CC = 3, BEND = 4; // host/midi.hpp
+let ready = false, started = false;
+
+function fail(text) {
+  play.hidden = true;
+  $('error').textContent = text;
+}
+
+// ---- notes ----
+const first = 36, last = 72;              // the keys on the screen
+const letters = 'AWSEDFTGYHUJK';          // from C
+let octave = 48;
+const held = new Map();                   // what holds it -> note
+const keyAt = [];
+
+function show(note) {
+  keyAt[note]?.classList.toggle('down', [...held.values()].includes(note));
+}
+function release(by) {
+  if (!held.has(by)) return;
+  const note = held.get(by);
+  held.delete(by);
+  if (![...held.values()].includes(note)) Module._web_midi(NOTE_OFF, note, 0);
+  show(note);
+}
+function press(by, note, velocity = 100) {
+  if (!started || held.get(by) === note) return;
+  release(by);
+  held.set(by, note);
+  Module._web_midi(NOTE_ON, note, velocity);
+  show(note);
+}
+function releaseAll() {
+  for (const by of [...held.keys()]) release(by);
+}
+
+const isBlack = n => [1, 3, 6, 8, 10].includes(n % 12);
+{
+  const whites = [];
+  for (let n = first; n <= last; ++n) if (!isBlack(n)) whites.push(n);
+  const w = 100 / whites.length;
+  for (let n = first, x = 0; n <= last; ++n) {
+    const key = keyAt[n] = document.createElement('div');
+    key.dataset.note = n;
+    key.className = isBlack(n) ? 'black' : 'white';
+    key.style.width = (isBlack(n) ? .6 * w : w) + '%';
+    key.style.left = (isBlack(n) ? x - .3 * w : x) + '%';
+    if (!isBlack(n)) x += w;
+    $('keys').append(key);
+  }
+}
+function label() {
+  keyAt.forEach((key, n) => { key.textContent = letters[n - octave] ?? ''; });
+}
+label();
+
+function slide(e) {
+  const note = document.elementFromPoint(e.clientX, e.clientY)?.dataset?.note;
+  if (note) press('pointer' + e.pointerId, +note); else release('pointer' + e.pointerId);
+}
+$('keys').addEventListener('pointerdown', e => {
+  if (e.button) return;
+  $('keys').setPointerCapture(e.pointerId);
+  slide(e);
+});
+$('keys').addEventListener('pointermove', e => { if (e.buttons & 1) slide(e); });
+for (const end of ['pointerup', 'pointercancel', 'lostpointercapture'])
+  $('keys').addEventListener(end, e => release('pointer' + e.pointerId));
+
+addEventListener('keydown', e => {
+  if (e.repeat || e.ctrlKey || e.metaKey || e.altKey || !started) return;
+  // By position, so that other keyboard layouts play the same.
+  const at = letters.indexOf(e.code.replace(/^Key/, ''));
+  if (e.code === 'KeyZ' || e.code === 'KeyX') {
+    octave = Math.min(84, Math.max(12, octave + (e.code === 'KeyZ' ? -12 : 12)));
+    label();
+  } else if (/^Key/.test(e.code) && at >= 0) press(e.code, octave + at);
+});
+addEventListener('keyup', e => release(e.code));
+addEventListener('blur', releaseAll);
+
+if (navigator.requestMIDIAccess) $('midi').hidden = false;
+$('midi').onclick = async () => {
+  try {
+    const midi = await navigator.requestMIDIAccess();
+    const listen = () => {
+      for (const input of midi.inputs.values()) input.onmidimessage = ({ data: [status, a, b] }) => {
+        const kind = status & 0xF0, by = `midi ${input.id} ${status & 15} ${a}`;
+        if (kind === 0x90 && b) { release(by); press(by, a, b); }
+        else if (kind === 0x80 || kind === 0x90) release(by);
+        else if (kind === 0xE0) Module._web_midi(BEND, (b << 7 | a) - 8192, 0);
+        else if (kind === 0xB0 && a === 123) {
+          for (const k of [...held.keys()]) if (k.startsWith('midi ')) release(k);
+        }
+      };
+      $('midi').textContent = `MIDI: ${midi.inputs.size || 'no'} input${midi.inputs.size === 1 ? '' : 's'}`;
+    };
+    midi.onstatechange = listen;
+    listen();
+  } catch { $('midi').textContent = 'MIDI not allowed'; }
+};
+
+// ---- the synth's own window ----
+let scale = 1; // canvas pixels per unit of the UI, which needs 800 x 480 units
+function frame() {
+  const w = Math.round(canvas.clientWidth * devicePixelRatio), h = Math.round(canvas.clientHeight * devicePixelRatio);
+  if (w && h) {
+    if (canvas.width !== w || canvas.height !== h) { canvas.width = w; canvas.height = h; }
+    scale = Math.min(devicePixelRatio, w / 800, h / 480);
+    Module._web_frame(w, h, scale);
+  }
+  requestAnimationFrame(frame);
+}
+function pointer(e) {
+  if (!ready) return false;
+  const k = devicePixelRatio / scale;
+  Module._web_pointer(e.offsetX * k, e.offsetY * k, e.shiftKey, e.ctrlKey);
+  return true;
+}
+const button = [0, 2, 1]; // ImGui numbers them left, right, middle
+canvas.addEventListener('pointermove', e => { if (e.isPrimary) pointer(e); });
+canvas.addEventListener('pointerdown', e => {
+  if (!e.isPrimary || e.button > 2 || !pointer(e)) return;
+  canvas.setPointerCapture(e.pointerId);
+  Module._web_button(button[e.button], true);
+});
+canvas.addEventListener('pointerup', e => {
+  if (e.isPrimary && e.button <= 2 && pointer(e)) Module._web_button(button[e.button], false);
+});
+canvas.addEventListener('pointercancel', () => { if (ready) for (const b of button) Module._web_button(b, false); });
+canvas.addEventListener('pointerleave', () => { if (ready) Module._web_pointer_out(); });
+canvas.addEventListener('contextmenu', e => e.preventDefault());
+canvas.addEventListener('wheel', e => {
+  e.preventDefault();
+  if (pointer(e)) Module._web_wheel(-e.deltaX / 100, -e.deltaY / 100);
+}, { passive: false });
+
+// ---- start ----
+async function loadMap() {
+  const reply = await fetch('mars.bin');
+  if (!reply.ok) throw Error(`mars.bin: ${reply.status}`);
+  const total = +reply.headers.get('content-length');
+  let got = 0;
+  const counted = reply.body.pipeThrough(new TransformStream({
+    transform(part, out) {
+      got += part.length;
+      if (total) play.textContent = `Loading ${Math.min(100, Math.round(100 * got / total))}%`;
+      out.enqueue(part);
+    }
+  }));
+  return new Uint8Array(await new Response(counted.pipeThrough(new DecompressionStream('gzip'))).arrayBuffer());
+}
+var Module = {
+  canvas,
+  onAbort: () => fail('The synth stopped working. Reload the page to try again.'),
+  async onRuntimeInitialized() {
+    try {
+      const map = await loadMap(), at = Module._malloc(map.length);
+      Module.HEAPU8.set(map, at);
+      const ok = Module._web_open(at, map.length);
+      Module._free(at);
+      if (!ok) return fail('Planet Synth needs WebGL 2.');
+      ready = true;
+      play.textContent = 'Play';
+      play.disabled = false;
+      requestAnimationFrame(frame);
+    } catch (e) {
+      console.error(e);
+      fail('Could not load the map. Reload the page to try again.');
+    }
+  }
+};
+play.onclick = () => {
+  Module._web_play();
+  started = true;
+  $('start').hidden = true;
+};
+// Browsers may pause the sound, such as after a phone call.
+for (const e of ['click', 'keydown']) addEventListener(e, () => { if (started) Module._web_play(); });
+
+if (!crossOriginIsolated)
+  fail('This page must be served over HTTPS (or from localhost) with the headers in _headers.');
+else {
+  const script = document.createElement('script');
+  script.src = 'planet-synth.js';
+  script.onerror = () => fail('Could not load the synth. Reload the page to try again.');
+  document.body.append(script);
+}
+</script>
+</body>
+</html>

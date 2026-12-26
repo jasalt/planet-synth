@@ -1,0 +1,74 @@
+#!/usr/bin/env bash
+# Build the browser version into target/web, ready for Cloudflare Pages.
+# Run inside `nix develop .#web`.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+[[ -n ${PLANET_WEB_ENV:-} ]] || { echo "build-web: run inside 'nix develop .#web'" >&2; exit 1; }
+work=target/web-build out=target/web
+mkdir -p "$work"
+
+# Emscripten adds the libraries it builds to its cache, but the Nix store is
+# read-only.
+export EM_CACHE=$PWD/target/em-cache
+if [[ $(cat "$EM_CACHE/from" 2>/dev/null) != "$EMSCRIPTEN_ROOT" ]]; then
+  rm -rf "$EM_CACHE"
+  cp -r "$EMSCRIPTEN_ROOT/cache" "$EM_CACHE"
+  chmod -R u+w "$EM_CACHE"
+  echo "$EMSCRIPTEN_ROOT" >"$EM_CACHE/from"
+fi
+
+flags=(-std=c++20 -O3 -msimd128 -Wall -Wextra -Wno-unused-parameter -Wno-unused-function -I native -I "$IMGUI_SRC" -I "$STB_INCLUDE")
+map=$work/mars.packed
+if [[ ! -f $map || -n $(find maps/mars-vm-128.i16 native/web/pack_map.cpp native/web/packed_map.hpp native/planet/map.hpp -newer "$map") ]]; then
+  em++ "${flags[@]}" -sNODERAWFS=1 -sINITIAL_MEMORY=256MB native/web/pack_map.cpp -o "$work/pack-map.js"
+  node "$work/pack-map.js" maps/mars-vm-128.i16 "$map.tmp"
+  mv -f "$map.tmp" "$map"
+fi
+
+threads=(-pthread -sWASM_WORKERS=1)
+flags+=("${threads[@]}" -DIMGUI_IMPL_OPENGL_ES3)
+objects=() jobs=()
+for f in native/web/{main,window}.cpp native/planet/earth.cpp native/host/midi.cpp \
+  "$IMGUI_SRC"/{imgui,imgui_draw,imgui_tables,imgui_widgets,backends/imgui_impl_opengl3}.cpp; do
+  o=$work/$(basename "$f" .cpp).o
+  em++ "${flags[@]}" -c "$f" -o "$o" & jobs+=($!)
+  objects+=("$o")
+done
+emcc "${threads[@]}" -Wa,-I,. -c native/web/earth_data.S -o "$work/earth_data.o"
+for j in "${jobs[@]}"; do wait "$j"; done
+
+rm -rf "$out.tmp" && mkdir -p "$out.tmp"
+# Two pthreads: the flight's worker and the tile loader.
+em++ "${flags[@]}" "${objects[@]}" "$work/earth_data.o" --no-entry -o "$out.tmp/planet-synth.js" \
+  -sAUDIO_WORKLET=1 -sENVIRONMENT=web,worker -sPTHREAD_POOL_SIZE=2 -sINITIAL_MEMORY=128MB -sSTACK_SIZE=1MB -sDEFAULT_PTHREAD_STACK_SIZE=1MB \
+  -sMIN_WEBGL_VERSION=2 -sMAX_WEBGL_VERSION=2 -sFILESYSTEM=0 -sEXPORTED_FUNCTIONS=_malloc,_free \
+  -sEXPORTED_RUNTIME_METHODS=HEAPU8 -sDEFAULT_LIBRARY_FUNCS_TO_INCLUDE='$UTF8ToString'
+gzip -9 -n -c "$map" >"$out.tmp/mars.bin"
+cp -f web/index.html web/_headers "$out.tmp/"
+
+python3 - "$out.tmp/licenses.txt" <<'PY'
+import os, re, sys
+from pathlib import Path
+read = lambda p: Path(p).read_text(encoding='utf-8').strip() + '\n'
+gui, em = os.environ['IMGUI_SRC'], os.environ['EMSCRIPTEN_ROOT']
+imgui, draw = read(gui + '/LICENSE.txt'), read(gui + '/imgui_draw.cpp')
+fonts = re.findall(r'// MIT [Ll]icense / (Copyright \(c\) [^\n]*)', draw)
+assert len(fonts) == 2, 'build-web: no font notices in imgui_draw.cpp'
+parts = [
+    ('Planet Synth', 'Source: https://github.com/jasalt/planet-synth\n\n' + read('LICENSE')),
+    ('Map data', read('maps/README.md')),
+    ('Dear ImGui', imgui),
+    ('Fonts in Dear ImGui', '\n'.join(fonts) + '\n\n' + imgui[imgui.index('Permission is hereby granted'):]),
+    ('stb_image, and stb_truetype, stb_textedit and stb_rect_pack (in Dear ImGui)', read(os.environ['STB_SRC'] + '/LICENSE')),
+    ('jank-synth', read('LICENSE.jank-synth')),
+    ('Emscripten', read(em + '/LICENSE')),
+    ('musl', read(em + '/system/lib/libc/musl/COPYRIGHT')),
+    ('libc++, libc++abi and compiler-rt (LLVM)', read(em + '/system/lib/libcxx/LICENSE.TXT')),
+]
+line = '=' * 78 + '\n'
+Path(sys.argv[1]).write_text(''.join(f'{line}{n}\n{line}\n{t}\n' for n, t in parts), encoding='utf-8')
+PY
+# Cloudflare Pages accepts files up to 25 MiB.
+[[ -z $(find "$out.tmp" -size +25M) ]] || { echo "build-web: a file is too large for Cloudflare Pages" >&2; exit 1; }
+rm -rf "$out" && mv -f "$out.tmp" "$out"
+du -bh "$out"/*
