@@ -9,8 +9,9 @@ scripts/fetch-map      # download the Mars map (94 MB, once)
 ./dev                  # sound and an nREPL server (port in .nrepl-port)
 ./run-tests            # all tests, or ./run-tests <name>
 scripts/generate       # after changing params, palette or places.jank
-scripts/build-clap     # target/planet-synth.clap
+scripts/build-clap     # target/planet-synth.clap and target/planet-synth.vst3
 scripts/validate-clap  # clap-validator (downloads and builds it once)
+scripts/validate-vst3  # Steinberg's validator (builds it once)
 scripts/stress         # 10-minute flight, checked for clicks and xruns
 ```
 
@@ -91,6 +92,24 @@ To install the plugin, close Bitwig and copy `target/planet-synth.clap` to
 `~/.clap/`, or on macOS to `~/Library/Audio/Plug-Ins/CLAP/` (`cp -R`, as it is a
 folder there). On Windows see below.
 
+### CLAP or VST3
+
+Use the CLAP if your host supports it. The VST3 is the same plugin inside
+[clap-wrapper](https://github.com/free-audio/clap-wrapper), for hosts without
+CLAP. It doesn't need the CLAP installed. The wrapper runs the window's timer at
+most every 30 ms, so the VST3's window draws about 33 frames per second at most,
+against about 60 in the CLAP. The sound isn't affected.
+
+`planet-synth.vst3` is a folder on every system. Copy all of it (`cp -R`) to:
+
+| System | Folder |
+|---|---|
+| Linux | `~/.vst3/` |
+| macOS | `~/Library/Audio/Plug-Ins/VST3/` |
+| Windows | `%LOCALAPPDATA%\Programs\Common\VST3\` |
+
+The VST3's ID is made from the CLAP's ID, so changing that would break saved projects.
+
 On Linux, the Nix flake expects a `clojurenative` checkout next to this directory.
 
 ## Windows
@@ -99,7 +118,7 @@ Only the plugin runs on Windows (x86-64), not the REPL. Build it in an MSYS2
 CLANG64 shell with clang and python, after copying `maps/mars-vm-128.i16` there:
 
 ```sh
-scripts/build-clap-win   # target/planet-synth.clap and the test hosts
+scripts/build-clap-win   # target/planet-synth.clap, .vst3 and the test hosts
 ```
 
 The window needs OpenGL 3.3. Without it the plugin still plays.
@@ -109,7 +128,7 @@ from Linux in a VM, with Bitwig on a virtual sound card and software OpenGL.
 
 To install, close Bitwig and copy `planet-synth.clap` to
 `%LOCALAPPDATA%\Programs\Common\CLAP\` (create the folder if needed). It is one
-file and needs no other DLLs. Wavetables go to
+file and needs no other DLLs. For the VST3 see [above](#clap-or-vst3). Wavetables go to
 `%USERPROFILE%\planet-synth\wavetables`, and Earth tiles to
 `%LOCALAPPDATA%\planet-synth`.
 

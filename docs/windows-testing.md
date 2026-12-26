@@ -38,6 +38,13 @@ EOF
 scripts/win-desktop.sh 'set GALLIUM_DRIVER=llvmpipe& target\clap-gui-host.exe target\planet-synth.clap'
 ```
 
+The same for the VST3:
+
+```sh
+echo scripts/validate-vst3 | scripts/win.sh     # Steinberg's validator
+scripts/win-desktop.sh 'set GALLIUM_DRIVER=llvmpipe& target\vst3-gui-host.exe target\planet-synth.vst3'
+```
+
 Keep `GALLIUM_DRIVER=llvmpipe` (drawing on the CPU). Mesa's own choice in this VM,
 Direct3D 12, crashed inside Mesa.
 

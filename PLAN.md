@@ -288,6 +288,6 @@ renderer changes appear in the open window without a restart.
 
 ## After the PoC
 
-VST3 through clap-wrapper, more regions and worlds (Grand Canyon, Mariana
+More regions and worlds (Grand Canyon, Mariana
 Trench, Tycho), whole-planet flight, autopilot, per-note Morph, reverb, and a
 Cljn companion app that edits a running plugin over a socket.
