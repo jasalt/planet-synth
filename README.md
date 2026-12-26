@@ -119,6 +119,7 @@ CLANG64 shell with clang and python, after copying `maps/mars-vm-128.i16` there:
 
 ```sh
 scripts/build-clap-win   # target/planet-synth.clap, .vst3 and the test hosts
+scripts/package-win      # both in a zip for a release, with the license notices
 ```
 
 The window needs OpenGL 3.3. Without it the plugin still plays.
