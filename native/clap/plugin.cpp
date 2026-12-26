@@ -1,5 +1,6 @@
 // CLAP wrapper around the shared engine. No ClojureNative at runtime.
 // Adapted from jank-synth 91e4163.
+#define PLANET_PLUGIN // for planet/about.hpp
 #include "planet/engine.hpp"
 #include "planet/ui.hpp"
 #include "planet/window.hpp"

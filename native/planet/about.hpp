@@ -31,12 +31,17 @@ namespace planet
       ImGui::TextUnformatted("Made with");
       constexpr char const *parts[][2] = { { "Dear ImGui", "MIT" },
                                            { "Pugl", "ISC" },
-                                           { "CLAP", "MIT" },
                                            { "stb_image", "MIT" },
+#ifdef PLANET_PLUGIN
+                                           { "CLAP", "MIT" },
+#else // the live app
+                                           { "ClojureNative", "MPL-2.0" },
+                                           { "PortAudio", "MIT" },
+#endif
 #ifndef _WIN32 // which has its own HTTP client
                                            { "libcurl", "curl license" },
 #endif
-                                           { "jank-synth", "MIT" } };
+                                         };
       for(auto const &[name, license] : parts)
       {
         ImGui::TextUnformatted(name);
