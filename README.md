@@ -149,5 +149,18 @@ terrain in the project (~1.2 MB). Network permission is not saved. See
 
 Audio drivers, MIDI input and build scripts are adapted from
 [jank-synth](https://github.com/jasalt/jank-synth) at commit `91e4163`
-(MIT, see [LICENSE](LICENSE)). Its editor, patch compiler, DaisySP nodes,
+(MIT, see [LICENSE.jank-synth](LICENSE.jank-synth)). Its editor, patch compiler, DaisySP nodes,
 sequencer and sample registry were left out.
+
+## License
+
+Copyright (C) 2026 Jarkko Saltiola
+
+This program is free software; you can redistribute it and/or modify it under the
+terms of the GNU General Public License as published by the Free Software
+Foundation; either version 2 of the License, or (at your option) any later
+version. It comes without any warranty. See [LICENSE](LICENSE).
+
+SPDX-License-Identifier: GPL-2.0-or-later
+
+The map data isn't covered by this license; see [maps/README.md](maps/README.md).
