@@ -1,7 +1,7 @@
 # planet-synth
 
 A synth whose wavetable is scanned from Mars or Earth elevation data. See
-[PLAN.md](PLAN.md) for the design; tasks are tracked with `bd`.
+[docs/PLAN.md](docs/PLAN.md) for the design; tasks are tracked with `bd`.
 
 ```sh
 nix develop            # shell with ClojureNative, PortAudio and (on Linux) ALSA
