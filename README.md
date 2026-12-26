@@ -6,6 +6,12 @@ the timbre follows the terrain.
 
 ![Planet Synth flying over Valles Marineris on Mars](docs/planet-synth.png)
 
+Demo video of basic controls:
+
+[Screencast_20261224_183913-00.00.06.397-00.00.19.231.webm](https://github.com/user-attachments/assets/55d90499-e62c-45f8-9b0c-c1f32c21457d)
+
+See few more examples in [docs/example-sounds.md](docs/example-sounds.md).
+
 - CLAP and VST3 instrument for Linux, Windows and macOS
 - Fly by dragging the terrain, or automate the flight over Mars from your DAW
 - Mars and four Earth landmarks work offline; the rest of Earth can be streamed
