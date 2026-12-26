@@ -8,7 +8,7 @@
 
 namespace planet
 {
-  constexpr char const *version = "0.2.0-dev";
+  constexpr char const *version = "0.2.0";
 
   // With the button's top right corner at `corner`.
   inline void about(palette const &c, ImVec2 corner)
