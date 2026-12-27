@@ -2,15 +2,16 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
 <title>Planet Synth</title>
 <meta name="description" content="A wavetable synth that plays the landscape of Mars and Earth">
 <style>
-  * { box-sizing: border-box; }
+  * { box-sizing: border-box; touch-action: none; } /* no zoom by double tap; iOS ignores the viewport's user-scalable */
+  .zoomed, .zoomed * { touch-action: auto !important; } /* to get back out */
   html, body { margin: 0; height: 100%; overflow: hidden; }
   body { display: flex; flex-direction: column; background: #0a0808; color: #e8d8c8; font: 14px system-ui, sans-serif; }
   #stage { position: relative; flex: 1; min-height: 0; }
-  #canvas { display: block; width: 100%; height: 100%; touch-action: none; }
+  #canvas { display: block; width: 100%; height: 100%; }
   #start { position: absolute; inset: 0; display: grid; place-content: center; justify-items: center; gap: 12px;
            padding: 16px; text-align: center; background: #0a0808cc; }
   #start[hidden] { display: none; }
@@ -18,10 +19,10 @@
   button { padding: 6px 12px; border: 0; border-radius: 4px; background: #4a3028; color: inherit; font: inherit; cursor: pointer; }
   button:disabled { cursor: default; opacity: .7; }
   #play { padding: 12px 28px; font-size: 18px; }
-  #bar { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 14px; padding: 6px 10px; }
+  #bar { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 14px; padding: 6px 10px; user-select: none; -webkit-user-select: none; }
   #bar span:last-child { margin-left: auto; }
   a { color: #f0a070; }
-  #keys { position: relative; height: 84px; margin: 0 8px 8px; touch-action: none; user-select: none; -webkit-user-select: none; }
+  #keys { position: relative; height: 84px; margin: 0 8px 8px; user-select: none; -webkit-user-select: none; }
   #keys div { position: absolute; top: 0; display: flex; align-items: end; justify-content: center; padding-bottom: 4px;
               border-radius: 0 0 4px 4px; font-size: 11px; }
   .white { height: 100%; background: #d8ccc0; color: #604838; border: 1px solid #0a0808; }
@@ -170,22 +171,45 @@ function pointer(e) {
   return true;
 }
 const button = [0, 2, 1]; // ImGui numbers them left, right, middle
-canvas.addEventListener('pointermove', e => { if (e.isPrimary) pointer(e); });
+// The mouse or finger that holds something here. Not always the page's primary
+// one, as another finger may be on the piano.
+let holding = null;
+function letGo() {
+  holding = null;
+  for (const b of button) Module._web_button(b, false);
+}
+canvas.addEventListener('pointermove', e => {
+  if (holding === null ? e.pointerType !== 'touch' : e.pointerId === holding) pointer(e);
+});
 canvas.addEventListener('pointerdown', e => {
-  if (!e.isPrimary || e.button > 2 || !pointer(e)) return;
+  if (holding !== null || e.button > 2 || !pointer(e)) return;
+  holding = e.pointerId;
   canvas.setPointerCapture(e.pointerId);
   Module._web_button(button[e.button], true);
 });
 canvas.addEventListener('pointerup', e => {
-  if (e.isPrimary && e.button <= 2 && pointer(e)) Module._web_button(button[e.button], false);
+  if (e.pointerId === holding && pointer(e)) letGo();
 });
-canvas.addEventListener('pointercancel', () => { if (ready) for (const b of button) Module._web_button(b, false); });
-canvas.addEventListener('pointerleave', () => { if (ready) Module._web_pointer_out(); });
+for (const end of ['pointercancel', 'lostpointercapture'])
+  canvas.addEventListener(end, e => { if (e.pointerId === holding) letGo(); });
+canvas.addEventListener('pointerleave', () => { if (ready && holding === null) Module._web_pointer_out(); });
 canvas.addEventListener('contextmenu', e => e.preventDefault());
 canvas.addEventListener('wheel', e => {
   e.preventDefault();
   if (pointer(e)) Module._web_wheel(-e.deltaX / 100, -e.deltaY / 100);
 }, { passive: false });
+
+// Zooming by accident is hard to undo, as the synth takes the touches. So stop
+// Safari's pinch and double tap, but allow both to zoom back out.
+const zoomed = () => (window.visualViewport?.scale ?? 1) > 1.01;
+window.visualViewport?.addEventListener('resize', () => document.documentElement.classList.toggle('zoomed', zoomed()));
+for (const type of ['gesturestart', 'gesturechange'])
+  addEventListener(type, e => { if (!zoomed()) e.preventDefault(); }, { passive: false });
+// The piano and the terrain use pointer events, which still come.
+for (const type of ['touchstart', 'touchend'])
+  document.addEventListener(type, e => {
+    if (e.cancelable && !zoomed() && !e.target.closest?.('a, button')) e.preventDefault();
+  }, { passive: false });
 
 // ---- start ----
 async function loadMap() {
