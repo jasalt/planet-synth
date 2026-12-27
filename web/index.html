@@ -223,12 +223,15 @@ var Module = {
   }
 };
 play.onclick = () => {
+  // Otherwise the silent switch of an iPhone or iPad mutes the synth (iOS 16.4+).
+  try { if (navigator.audioSession) navigator.audioSession.type = 'playback'; } catch {}
   Module._web_play();
   started = true;
   $('start').hidden = true;
 };
-// Browsers may pause the sound, such as after a phone call.
-for (const e of ['click', 'keydown']) addEventListener(e, () => { if (started) Module._web_play(); });
+// Browsers may pause the sound, such as after a phone call. A touch allows sound
+// only when it ends, and holding or sliding on the piano may not give a click.
+for (const e of ['click', 'keydown', 'pointerup', 'touchend']) addEventListener(e, () => { if (started) Module._web_play(); });
 
 if (!crossOriginIsolated)
   fail('This page must be served over HTTPS (or from localhost) with the headers in _headers.');
