@@ -1,492 +1,187 @@
-## Verdict
+# Draft: voices written in Clojure with cljn-faust
 
-**Yes. I think planet-synth would make an excellent first real-world application of cljn-faust.** I would use cljn-faust as a **DSP authoring and compilation layer**, rather than replacing planet-synth's entire audio engine with cljn-faust's runtime.
+Status: draft, 2026-12-27. Nothing here is implemented. A throwaway test covered the
+main risks; see [Evidence](#evidence).
 
-This would let you write substantially more of the sound synthesis in Clojure, while retaining the existing native performance, plugin portability and real-time guarantees.
+## Summary
 
-The biggest missing feature in cljn-faust is **access to dynamically supplied, externally owned wavetables**.
+Use [cljn-faust](../../cljn-faust/README.md) to write the voice's signal processing as Clojure
+data and export it to C++ headers, as `scripts/generate` already does for the parameters.
+Everything else in the engine stays as it is.
 
-## 1. How the projects fit together
+- **It works for exported C++.** A Clojure graph with its own phase and envelope, reading the
+  banks through the existing `read_bank()`, matched `terrain_voice` to about -140 dB at nearly
+  the same CPU cost.
+- **The port alone isn't worth it.** It replaces roughly 30 lines of C++ and adds a build
+  dependency. It pays off if we want to design filters, modulation and effects in Clojure.
+  Step 3 of the [roadmap](#roadmap) tests that.
 
-Planet-synth already has a surprisingly good architecture for this integration.
-
-Its current audio pipeline is:
-
-```text
-ClojureNative
-  Parameters, patches, scenes, REPL
-                  │
-                  ▼
-C++ worker thread
-  Terrain → Scanner → FFT → Wavetable bank
-                                  │
-                        Lock-free publication
-                                  │
-                                  ▼
-C++ audio thread
-  MIDI → Voice allocation → Terrain oscillator
-                          → Envelope
-                          → Mixing
-                          → Output
-```
-
-I would aim for:
+## What moves and what stays
 
 ```text
-ClojureNative
-  Parameters, patches, scenes, REPL
-  Oscillator, envelope, modulation, effects
-                  │
-             cljn-faust
-                  │
-           Faust compiler
-                  │
-           Native DSP code
-                  │
-                  ▼
-C++ audio thread
-  MIDI → Voice allocation → Generated DSP → Output
-                                  ▲
-                                  │
-C++ worker thread                 │
-  Terrain → Scanner → FFT → Wavetable bank
+Clojure graph ── cljn-faust, at development time ──► generated C++ header
+                                                             │
+worker thread:  terrain ► scanner ► FFT ► bank ══lock-free══╗│
+                                                            ▼▼
+audio thread:   notes ► voice allocation ► generated voice ► mix ► output
 ```
 
-Clojure becomes the **source language of the synthesizer**, not the language executing individual audio samples.
+| Part | Where |
+|---|---|
+| Phase, attack and release | Clojure graph |
+| Filters, LFOs, saturation (new) | Clojure graph |
+| Bank reads, octave choice and bank crossfade | C++, called from the graph |
+| Voice allocation, stealing, pitch bend, Morph and Level smoothing | C++ |
+| Scanner, FFT, bank ownership | C++ |
+| Plugin, MIDI, audio drivers, window | C++ |
 
-This distinction is important because planet-synth explicitly requires its audio thread to never allocate or lock.
+The plugins and the browser version would need only the generated header, not Faust, LLVM or
+ClojureNative. We don't use cljn-faust's own polyphonic engine: it has no pitch bend, and its
+stealing and note timing differ from ours.
 
-## 2. What could move to Clojure?
+## Design
 
-Looking at [`../planet-synth/native/planet/engine.hpp`](../planet-synth/native/planet/engine.hpp):
+### Reading the banks
 
-| Component | Suitability for cljn-faust | Recommendation |
-|---|---|---|
-| Phase accumulator | Excellent | Move to graph |
-| Attack/release envelope | Excellent | Move to graph |
-| Velocity scaling | Excellent | Move to graph |
-| Pitch calculation | Excellent | Either |
-| Morph smoothing | Excellent | Move to graph eventually |
-| Wavetable interpolation | Good, with extension | Add native primitive |
-| Octave selection | Good | Move to graph |
-| Bank crossfading | Excellent | Move to graph |
-| Filters | Excellent | Add in Clojure |
-| LFOs and modulation | Excellent | Add in Clojure |
-| Reverb, delay, distortion | Excellent | Add in Clojure |
-| Voice allocation and stealing | Possible | Keep existing C++ initially |
-| Terrain scanning | Poor fit | Keep C++ |
-| FFT bank generation | Poor fit | Keep C++ |
-| Bank ownership and publication | Poor fit | Keep C++ |
-| MIDI and plugin integration | Poor fit | Keep C++ |
-| Audio drivers | Unnecessary | Keep existing C++ |
-
-The distinction is between **signal processing**, which Faust is excellent at, and **resource management and event handling**, which planet-synth already handles well.
-
-## 3. The main obstacle: dynamic wavetables
-
-Planet-synth isn't a conventional wavetable synthesizer with a handful of predefined waves.
-
-[`native/planet/scan.hpp`](../planet-synth/native/planet/scan.hpp) generates banks containing:
-
-- 64 morph positions
-- 2,048 samples per cycle
-- 10 band-limited octave levels
-- Approximately 5 MiB of waveform data per bank
-
-New banks can be generated up to 30 times per second.
-
-For every oscillator sample, `read_bank()` performs:
-
-1. Pitch-dependent octave selection.
-2. Selection of two neighbouring morph rows.
-3. Four-point cubic interpolation within each cycle.
-4. Interpolation between morph rows.
-5. Interpolation between octave levels.
-6. Potentially another complete bank read during a terrain crossfade.
-
-This is the distinctive part of planet-synth's sound.
-
-cljn-faust currently has no first-class facility for supplying that kind of externally managed data to a graph. Its graph supports arithmetic, feedback, delays, controls, named signal inputs and arbitrary Faust expressions.
-
-See:
-
-- [`src/cljn_faust/graph.jank`](src/cljn_faust/graph.jank)
-- [`src/cljn_faust/lower.jank`](src/cljn_faust/lower.jank)
-
-Faust has table facilities, but compiling a new graph whenever the terrain changes would be the wrong architecture. Copying multi-megabyte banks into every voice would also be undesirable.
-
-**The wavetable data needs to remain independent of compiled DSP code.**
-
-### Recommended extension
-
-I would consider adding an external read-only buffer or native DSP primitive abstraction to cljn-faust.
-
-Conceptually:
+Faust can call a C++ function through `ffunction`, and cljn-faust's `[:faust ...]` already accepts
+that, so no new graph syntax is needed:
 
 ```clojure
-[:wavetable :terrain phase morph frequency]
+(def table [:faust "ffunction(float terrain_table(float), \"\", \"\")" hz])
+(defn read-terrain [morph phase]
+  [:faust "ffunction(float terrain_read(float,float,float), \"\", \"\")" table morph phase])
 ```
 
-Or a more general facility:
-
-```clojure
-[:external :terrain-read phase morph frequency]
-```
-
-The implementation would resolve the currently published bank through a native DSP context.
-
-Planet-synth could initially provide its existing `read_bank()` implementation as the primitive, while the rest of the oscillator is described in Clojure.
-
-The context should be per engine instance, not a process-global pointer, so multiple plugin instances remain independent.
-
-This would also be useful beyond planet-synth for:
-
-- Sample playback
-- Granular synthesis
-- User-loaded wavetables
-- Loopers
-- Sample-based instruments
-- Large shared lookup tables
-
-It could become a valuable general-purpose cljn-faust feature.
-
-## 4. What the resulting Clojure could look like
-
-With that extension, a future `planet.voice` namespace could look something like this.
-
-**Illustrative API, not currently implemented:**
-
-```clojure
-(ns planet.voice
-  (:require [cljn-faust.sounds :as sound]
-            [planet.wavetable :as wt]))
-
-(defn terrain-osc [freq morph mix]
-  (let [phase (sound/phasor freq)
-        a     (wt/read-bank :current phase morph freq)
-        b     (wt/read-bank :next phase morph freq)]
-    [:+ a [:* mix [:- b a]]]))
-
-(defn terrain-envelope [attack release gate]
-  (sound/ar attack release gate))
-
-(defn terrain-voice
-  [{:keys [freq velocity gate attack release morph mix]}]
-  (let [osc (terrain-osc freq morph mix)
-        env (terrain-envelope attack release gate)]
-    [:* velocity env osc]))
-```
-
-That is already a much nicer representation of the musical intent than the equivalent imperative C++ loop.
-
-More importantly, experimentation becomes straightforward:
-
-```clojure
-(defn animated-voice
-  [{:keys [freq velocity gate attack release morph mix
-           cutoff movement]}]
-  (let [lfo (sound/sine 0.3)
-        pos [:+ morph [:* movement lfo]]
-        osc (terrain-osc freq pos mix)
-        env (terrain-envelope attack release gate)
-        sig [:faust "fi.lowpass(2)" cutoff osc]]
-    [:* velocity env sig]))
-```
-
-You could develop alternative sonifications without continually writing C++ function bodies.
-
-For sonic compatibility, the actual envelope implementation should reproduce planet-synth's existing linear attack and exponential release, rather than substituting a generic ADSR.
-
-## 5. Planet-synth already has the integration point
-
-This was the most encouraging finding in the review.
-
-[`native/planet/engine.hpp`](../planet-synth/native/planet/engine.hpp) defines:
+In the exported class the call is unqualified, so it can resolve to a member of a base class. That
+gives each voice of each plugin instance its own bank, without globals:
 
 ```cpp
-using voice_fn =
-  void (*)(voice &v, block const &b, float *out, int n);
+struct bank_dsp : dsp
+{
+  block const *b;
+  float sr;
+  int i; // sample in the block; set to 0 before compute()
+  float terrain_table(float hz) const;
+  template <class T> float terrain_read(T table, T morph, T phase);
+};
 ```
 
-And stores it as:
+- `terrain_read` also does the crossfade, and reads the second bank only while one is running. Two
+  separate reads in the graph would always pay for both.
+- It counts samples to find its place in `block::mix`, so a graph may call it only once per sample.
+  A voice with two terrain oscillators needs another way, such as passing `mix` as an input.
 
-```cpp
-std::atomic<voice_fn> voice_code{ &terrain_voice };
-```
+### Precision
 
-The engine already supports replacing the voice implementation while playing.
+- Generate in double precision. cljn-faust uses single, in which the phase drifts.
+- Calculate the phase step as the engine does: `v.hz / b.sample_rate`, rounded to float. The simplest
+  way is probably to pass the step to the graph instead of the frequency.
 
-[`src/planet/live.jank`](../planet-synth/src/planet/live.jank) exposes that facility at the REPL:
+The drift is a tiny pitch error and probably inaudible, but it makes comparing samples useless.
 
-```clojure
-(live/use! :voice "...C++ function body...")
-```
+### Voice state
 
-This could evolve into something like:
+`voice_fn` is a plain function, and `voice` holds the phase and envelope. A generated voice keeps
+its own state, so:
 
-```clojure
-(voice/use! terrain-voice)
-```
+- Each of the 8 voices needs its own preallocated DSP object.
+- Its state must be cleared whenever `start()` begins a note, including after a steal.
+- A note released during the steal fade starts with its envelope at 1, not 0. The graph needs an
+  input or parameter for that.
+- The graph must output the envelope as well as the sound, as the engine uses it to see when a
+  released voice has finished.
+- A sound that rings on after the envelope, such as a resonant filter or an echo, needs another
+  rule for when it has finished.
+- During a steal the engine calls the voice one sample at a time. That works, at a higher cost.
 
-Where cljn-faust compiles the graph and installs a native adapter compatible with the existing engine.
+### Generated files
 
-The main additional requirement is persistent, preallocated DSP state per voice. The current function pointer interface doesn't itself carry a Faust processor instance, so that part would need extending.
+- Commit the generated headers, as now. Building the plugins must not need Faust.
+- `scripts/generate` needs cljn-faust and libfaust for this part. Keep it a separate command, so that
+  the parameter tables can still be generated without them.
+- cljn-faust's flake supports only Linux, and planet-synth is also developed on macOS. Until that
+  changes, voices can only be regenerated on Linux.
+- `params_test` checks that headers are up to date. For voices, either run that check only where
+  Faust is available, or store a hash of the graph in the header.
 
-Care would also be needed to preserve phase and envelope state when replacing a playing voice.
+### New controls and stereo
 
-## 6. The export path is particularly promising
+- Each new control, such as a cutoff, needs a permanent parameter ID in `params.jank`.
+- The engine is mono, and the plugin copies left to right. Stereo effects need changes to the
+  engine, plugin, standalone app, browser version and offline renderer.
+- Effects shared by all voices belong after the mix, not in the voice graph.
 
-I would actually prioritise **ahead-of-time DSP generation** over runtime integration.
+### Live use
 
-cljn-faust already has almost everything needed for this.
+Harder than export, so it comes last:
 
-[`native/cljn_faust/export.hpp:52`](native/cljn_faust/export.hpp#L52) contains:
+- Faust's LLVM backend refuses unknown functions. After `registerForeignFunction` the graph
+  compiled, but we haven't run it.
+- Registered functions are global, so they need some other way to find the right voice's bank.
+- `live/use!` swaps only a function pointer. A live voice also has to swap 8 DSP objects, without
+  allocating or freeing on the audio thread, and decide what happens to notes that are sounding.
 
-```cpp
-inline std::string box_source(long long h)
-```
+A simpler option to try first is to compile the exported C++ with the existing `live/compile!`
+machinery. That code is never freed, but the same is already true of live C++.
 
-Which calls:
+### Licences
 
-```cpp
-createSourceFromBoxes(
-  root_name, box_of(h), "cpp", 0, nullptr, err);
-```
+planet-synth is GPL-2.0-or-later. Faust records these licences for library code we might use:
 
-It already turns the Clojure-defined DSP graph into C++ source.
-
-Currently, the public API wraps that in either:
-
-```clojure
-(write-program! synth "synth.cpp")
-```
-
-or:
-
-```clojure
-(write-plugin! synth "synth.cpp" {:voices 8})
-```
-
-I'd add a third option:
-
-```clojure
-(write-dsp! synth "terrain_dsp.hpp"
-            {:class-name "TerrainDSP"})
-```
-
-This would generate an embeddable DSP class, without an audio driver, application entry point or plugin wrapper.
-
-### Why this fits planet-synth so well
-
-Planet-synth already generates native headers from Clojure:
-
-| Clojure source | Generated C++ |
+| Code | Licence |
 |---|---|
-| `params.jank` | `params.hpp` |
-| `palette.jank` | `palette.hpp` |
-| `places.jank` | `places.hpp` |
-| **`voice.jank`** | **`terrain_dsp.hpp`** |
-| **`effects.jank`** | **`effects_dsp.hpp`** |
+| `fi.lowpass` | STK-4.3 |
+| `maths.lib`, for example `ma.tanh` and `ma.SR` | LGPL-2.1-or-later with the Faust exception |
 
-The existing [`scripts/generate`](../planet-synth/scripts/generate) is the natural place to integrate it.
+Check both, and any later additions, before release. cljn-faust has no licence file yet and needs
+one, as its support code would be included too.
 
-This preserves the existing distribution architecture:
+## Roadmap
 
-| Target | Approach |
-|---|---|
-| Standalone REPL | Generated DSP, optionally live Faust compilation |
-| CLAP | Generated C++ DSP |
-| VST3 | Same generated DSP through existing wrapper |
-| Windows | Compile generated C++ |
-| macOS | Compile generated C++ |
-| WebAssembly | Compile generated C++ with Emscripten |
-| Offline WAV rendering | Same generated DSP |
+1. **`write-dsp!` in cljn-faust.** Writes only the generated class, with options for class name, base
+   class and double precision. The shared support code goes in a header of its own, so that several
+   generated classes can be used together.
+2. **The terrain voice as a graph.** Add the per-voice DSP objects and state handling. Keep
+   `terrain_voice` as the reference. Done when:
+   - the difference is below -120 dB over 10 s, for low, middle and high notes, with crossfades
+     and a release;
+   - the engine and aliasing checks pass for both voices. `osc_checks.hpp` calls `terrain_voice`
+     directly, so it must first accept either;
+   - nothing allocates on the audio thread;
+   - it builds and runs on Linux, macOS, Windows and in the browser.
+3. **One new sound,** for example a filter per voice with a cutoff parameter.
+   **Then decide whether to go on:** was it better to write than C++, and does it sound good?
+   If not, remove it and keep the C++ voice.
+4. **Separately, if wanted:** live swapping from the REPL, and stereo effects after the mix.
 
-No need to ship libfaust, LLVM or ClojureNative with the plugins or web application, provided the generated header includes the necessary standalone support code.
+## Evidence
 
-That is a significant advantage over embedding the entire cljn-faust runtime.
+Tested on 2026-12-27 in the Linux VM with Faust 2.95.5 and Clang at `-O2`. The graph had its own
+phase and envelope; a small adapter applied velocity and the steal fade. The banks were made up, not
+scanned from terrain. Each run had crossfades and a release.
 
-## 7. A lower-risk approach that works without wavetable extensions
+Difference from `terrain_voice`, relative to its level, over up to 10 s:
 
-There is also a useful intermediate architecture.
+| Generated code | 27.5 Hz | 261.6 Hz | 4186 Hz |
+|---|---|---|---|
+| Single precision | -35 dB | -27 dB | none |
+| Double precision | -77 dB | -62 dB | -46 dB |
+| Double, with the engine's phase step | -149 dB | -143 dB | -141 dB |
 
-Keep the existing native terrain oscillator and feed its output into a Clojure-defined Faust graph.
+There is no single-precision error at 4186 Hz only because that step happens to be exact in float;
+4185 and 4187 Hz drift like the others. For the last row the step was edited into the generated file
+by hand.
 
-```text
-Native terrain oscillator
-          │
-          ▼
-     Audio signal
-          │
-          ▼
-  Clojure-defined DSP
-    ├── Envelope
-    ├── Filter
-    ├── Saturation
-    └── Gain
-          │
-          ▼
-        Mixer
-```
+CPU for 8 voices, as a share of one core (best of 7 runs):
 
-cljn-faust already supports arbitrary named graph inputs, so the graph representation for this is possible today.
+| Samples per call | Bank crossfade | `terrain_voice` | Generated, double |
+|---|---|---|---|
+| 64 | no | 0.50% | 0.54% |
+| 64 | yes | 0.94% | 1.02% |
+| 1, as in a steal | no | 1.09% | 1.38% |
+| 1, as in a steal | yes | 1.47% | 1.83% |
 
-For example, using the existing graph vocabulary:
+Two generated classes with their own sine tables also compiled into one program.
 
-```clojure
-(def voice-graph
-  {:inputs [:wave :envelope :velocity :cutoff]
-   :outputs
-   [[:* :velocity
-        :envelope
-        [:faust "fi.lowpass(2)" :cutoff :wave]]]})
-```
-
-Or a simple saturation stage:
-
-```clojure
-(def saturation
-  {:inputs [:signal :drive]
-   :outputs
-   [[:faust "ma.tanh" [:* :drive :signal]]]})
-```
-
-The missing piece here is principally the embeddable export API and the native adapter, not an entirely new compiler facility.
-
-This would let you start creating new sounds in Clojure before tackling the more difficult external wavetable problem.
-
-## 8. What I would not replace
-
-I would resist adopting cljn-faust's existing polyphonic engine wholesale.
-
-Planet-synth already has specific behaviour worth preserving:
-
-| Behaviour | Current implementation |
-|---|---|
-| Polyphony | 8 voices |
-| Voice processing blocks | Up to 64 samples |
-| Pitch bend | ±2 semitones |
-| Voice stealing | 3 ms fade |
-| Bank replacement | 20 ms S-curve crossfade |
-| Morph smoothing | Approximately 5 ms |
-| Phase accumulation | Double precision |
-| Release | Exponential, −60 dB over release time |
-| Anti-aliasing | Interpolated band-limited octave tables |
-
-In particular, the existing voice-stealing implementation can invoke a voice function one sample at a time during a fade. A Faust adapter would need to handle that efficiently.
-
-Replacing all this with another engine introduces unnecessary behavioural and performance risks.
-
-The existing CLAP implementation also handles considerably more instrument-specific functionality than cljn-faust's generic plugin exporter needs to.
-
-## 9. Suggested implementation roadmap
-
-### Phase 1 — Embeddable Faust DSP export
-
-**In cljn-faust:**
-
-- Expose C++ DSP source generation from checked graphs.
-- Support configurable class names.
-- Generate self-contained headers suitable for embedding.
-- Support named audio inputs and outputs.
-- Test compilation without libfaust installed at runtime.
-
-Proposed API:
-
-```clojure
-(export/write-dsp! graph "generated.hpp"
-                   {:class-name "PlanetVoice"})
-```
-
-This is independently useful to cljn-faust regardless of planet-synth.
-
-### Phase 2 — Planet-synth proof of concept
-
-**In planet-synth:**
-
-- Keep the existing oscillator and voice allocation.
-- Add a small generated Clojure-defined signal-processing stage.
-- Integrate generation with `scripts/generate`.
-- Compare native and generated implementations using offline renders.
-- Benchmark the generated code with eight voices and continuous terrain changes.
-
-Start with an identity or gain graph so the integration can be tested independently of intentional sound changes.
-
-### Phase 3 — External wavetable access
-
-**In cljn-faust:**
-
-- Design a mechanism for externally owned DSP resources.
-- Support per-instance resource bindings.
-- Allow read-only bank replacement without graph recompilation.
-- Ensure generated and live-compiled backends can implement compatible semantics.
-
-**In planet-synth:**
-
-- Expose the native terrain read operation.
-- Move the oscillator composition, envelope and modulation to Clojure.
-- Preserve the existing bank lifetime protocol.
-
-### Phase 4 — Live DSP programming
-
-Enable something like:
-
-```clojure
-(require '[planet.voice :as voice])
-
-(voice/use! voice/terrain)
-(voice/use! voice/animated)
-(voice/use! voice/filtered)
-(voice/undo!)
-```
-
-Eventually, redefining a voice graph at the REPL could update the running instrument automatically, much like `defsynth` already does in cljn-faust.
-
-## 10. Risks to validate
-
-The main technical uncertainties are:
-
-| Risk | Importance |
-|---|---|
-| External bank access from Faust-generated code | High |
-| Maintaining separate state per voice and plugin instance | High |
-| Preserving phase precision and existing sound | High |
-| Avoiding unnecessary reads of the second bank when not fading | High |
-| Performance with eight voices and small blocks | High |
-| State continuity during live graph replacements | Medium |
-| Generated C++ compatibility with Emscripten and Windows | Medium |
-| Generated Faust library code licensing | Review before distribution |
-
-The existing planet-synth tests provide a good starting point, especially `engine_test.jank`, `engine_checks.hpp`, `flight_realtime.cpp` and the stress tests.
-
-I'd retain the original C++ voice as a reference implementation until the generated version passes waveform, spectral, timing and allocation checks.
-
-## Overall recommendation
-
-I would position the projects as follows:
-
-```text
-cljn-faust
-  General-purpose Clojure DSP compiler and live environment
-  ├── Graph DSL
-  ├── Faust lowering
-  ├── Live compilation
-  ├── Embeddable C++ export
-  └── External DSP resources
-
-planet-synth
-  Terrain synthesizer
-  ├── Clojure-defined instrument
-  ├── Clojure-defined modulation and effects
-  ├── Native terrain sampling and FFT
-  ├── Native real-time host
-  └── Native plugin and web integration
-```
-
-**The goal should be to make the synthesizer musically programmable in Clojure, not necessarily to eliminate every line of C++.**
-
-Planet-synth's current development documentation estimates an 86/14 C++/Cljn split for the app and plugin. This integration alone won't dramatically reverse that ratio, because much of the C++ is graphics, platform integration and terrain processing. But it could move the most creatively interesting parts of the audio engine into Clojure.
-
-I'd start with **`cljn-faust.export/write-dsp!`**. It is the smallest broadly useful addition, follows the existing architecture of both projects, and opens up a practical path to testing the integration before committing to the harder wavetable resource design.
-
-*This was a source-level architecture review of both repositories. No files were modified, and performance or compilation compatibility has not yet been experimentally verified.*
+**Not tested:** the adapter inside the engine, note starts and steals, running a live LLVM version,
+filters and other effects, real terrain, macOS, Windows, and speed in the browser.
