@@ -283,9 +283,13 @@ namespace planet
         for(int i = 0; i < n && v.state != voice::idle;)
         {
           v.hz = 440.0f * std::exp2((float(v.note) - 69.0f + bend) / 12.0f);
+          // The rest of the block: a stolen voice can restart inside it.
+          block rest = b;
+          rest.morph += i;
+          rest.mix += i;
           if(v.next_note < 0)
           {
-            code(v, b, out + i, n - i);
+            code(v, rest, out + i, n - i);
             break;
           }
           // Stolen: fade out sample by sample, then start the new note.
@@ -295,10 +299,7 @@ namespace planet
             start(v, v.next_note, v.next_velocity, v.next_held);
             continue;
           }
-          block one = b;
-          one.morph += i;
-          one.mix += i;
-          code(v, one, out + i, 1);
+          code(v, rest, out + i, 1);
           if(v.state == voice::idle) v.state = voice::held; // still waiting to restart
           ++i;
         }

@@ -110,6 +110,39 @@ namespace planet::test
     for(int i = 0; i < 48000; ++i) d = std::max(d, std::fabs(a[i] - c[i]));
     check(d < 1e-6f, "block size does not matter", d);
 
+    // A stolen voice restarts inside a block, while Morph moves and banks
+    // crossfade. One sample per block has no offsets to get wrong.
+    bank low, high;
+    for(int o = 0; o < octaves; ++o)
+      for(int r = 0; r < rows; ++r)
+        for(int i = 0; i < points; ++i)
+        {
+          float const x = std::sin(6.2831853f * i / points), amount = float(r) / (rows - 1);
+          low.cycle(o, r)[i] = x * amount;
+          high.cycle(o, r)[i] = -x * (1 - amount);
+        }
+    auto steal = [&](int size) {
+      auto const s = std::make_unique<engine>();
+      s->set(attack, 0.001f);
+      s->play(&low);
+      for(int i = 0; i < 8; ++i) s->note_on(40 + i, 1);
+      for(int i = 0; i < 640; i += size) run(*s, size);
+      s->set(morph, 1);
+      s->play(&high);
+      s->note_on(70, 1);
+      std::vector<float> all;
+      while(all.size() < 1280)
+      {
+        auto const part = run(*s, size);
+        all.insert(all.end(), part.begin(), part.end());
+      }
+      return all;
+    };
+    auto const whole = steal(64), single = steal(1);
+    d = 0;
+    for(std::size_t i = 0; i < whole.size(); ++i) d = std::max(d, std::fabs(whole[i] - single[i]));
+    check(d < 1e-6f, "a restart inside a block keeps Morph and the crossfade in place", d);
+
     e->set(heading, 370);
     check(e->get(heading) == 10, "heading wraps", e->get(heading));
     e->set(heading, -90);
